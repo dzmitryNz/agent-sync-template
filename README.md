@@ -292,7 +292,7 @@ Other knobs (environment, not the env file):
 | `GEO_ALLOWED` | empty (off) | `geo-guard.sh` country list; empty means the hook does nothing |
 | `GEO_IP_TTL` | `60` (`0` = every prompt) | how often the external IP is fetched |
 | `GEO_GRACE` | `600` | seconds a cached trusted IP may cover a total outage of the IP services |
-| `HERDR_NOTIFY_REMOTE` | empty | ssh target that sends herdr notifications when this host has no direct channel |
+| `HERDR_NOTIFY_REMOTE` | empty | `1` = poll every host from `sessions/` over SSH and send the notifications from here (for a host with no direct channel) |
 | `HERDR_CONTEXT_LIMIT_CLAUDE` / `_CURSOR` / `_DEFAULT` | per agent | context window size used for the `context%` column |
 | `GEO_IPS_FILE` | `~/.agent-sync/geo-allowed-ips` | IPs that skip the country lookup |
 | `HERDR_NOTIFY_ENV` | `~/.config/herdr-notify.env` | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` |
@@ -466,7 +466,7 @@ Codex and Grok Build use Claude-style hook payloads, so no adapters are needed: 
 | File | What it wires |
 |---|---|
 | `store/.codex/hooks.json` | SessionStart, UserPromptSubmit, Stop, SessionEnd, PreToolUse, Notification: `session-record.sh`, `awake-hook.sh`, `herdr-pane-meta.sh` (`HERDR_META_AGENT=codex`). Most entries run `async`. |
-| `store/.grok/hooks/agent-sync.json` | Same set for Grok (`AGENT=grok`), plus `geo-guard.sh` (fail-closed) on UserPromptSubmit and the Telegram/observer Stop hooks. |
+| `store/.grok/hooks/agent-sync.json` | Same set for Grok (`AGENT=grok`), plus `geo-guard.sh` (fail-closed) on UserPromptSubmit and the Telegram Stop hooks. |
 | `store/.grok/hooks/herdr.json` | Calls the herdr-managed `herdr-agent-state.sh` for pane agent-state; install the herdr Grok integration first. |
 | `bin/grok-plan-resume.sh` | SessionStart `source=new` (Grok's `/new` and `/clear`): runs `plan-resume.sh` as a clear and returns the plan as `systemMessage`. |
 

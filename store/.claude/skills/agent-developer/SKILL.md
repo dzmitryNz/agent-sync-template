@@ -237,7 +237,7 @@ Focus: postgres side only   # optional — narrow/confirm scope
      a second run is a no-op (guards for existing columns, indexes, and rows). Also
      follow the repo README (online DDL);
    - every QA step: the precondition can be built on normal data/UI, the mode or role is
-     named (My/All, observer/dispatcher), the expected result holds at the edges
+     named (list filter, user role), the expected result holds at the edges
      (buckets, caps, null rows);
    - claims about prod data or outside callers ("never NULL", "no other service calls
      this"): back them with evidence (DB agent, `rg` over the repos) or hedge them

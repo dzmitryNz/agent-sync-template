@@ -20,8 +20,8 @@ RELAY_SSH=jdoe@myserver AGENT_HOSTS=host-a,host-b bash ~/.agent-sync/bin/install
 systemctl --user disable --now telegram-bridge.service   # on each agent host: one poller per token
 ```
 
-3. Wire the reply hook in `~/.claude/settings.json` on every agent host: a `Stop` hook running
-   `~/.claude/hooks/telegram-bridge-stop.sh`.
+3. The reply hook is already wired by the template `store/.claude/settings.json` (a `Stop` hook running
+   `~/.claude/hooks/telegram-bridge-stop.sh`; it does nothing without a pending Telegram marker). Nothing to do on an agent host that uses the template settings.
 
 Optional: `HERDR_LIMITS_HOST` (an agent host whose limits are added to `list spaces`) and
 `HERDR_LIMITS_TZ` (timezone of the reset times, default: the system timezone).

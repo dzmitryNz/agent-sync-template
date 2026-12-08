@@ -133,7 +133,7 @@ Rules:
 
 - `schema-optional-mismatch` — `Type.Optional` in the schema diverges from the type/runtime.
 - `stale-comment` — a comment/doc next to the change no longer matches the code.
-- `comment-verbose` — a new comment longer than one line, or one that restates the code/name (project rule: only non-obvious, 1 line).
+- `comment-verbose` — a new comment longer than one line, or one that restates the code/name.
 - `pr-template` — the PR body is not per template, `docs/qa-checklist.md` was touched.
 - `pr-body-inaccurate` — the PR body or a QA step describes behavior the code does not have (or no longer has).
 - `doc-stale-claim` — a domain note/doc states a rule that the code/migrations have already replaced (rule removed, flag turned off).
@@ -142,5 +142,5 @@ Rules:
 - `repo-hygiene` — a repo rule or tool check is broken: missing session log, `git diff --check`, prettier, PR not draft, version-bump collision.
 - `ui-copy-misleading` — a UI label/aria reads differently from what the number from the API means (a statistic looks like a live value, a level like a flow).
 - `legacy-parity-gap` — a port of a legacy flow writes different rows/columns/defaults or skips a side effect the legacy flow has, without the difference being a recorded decision.
-- `project-pattern-drift` — new code puts files/models/layers where the repo does not keep them (wire models outside `data/model`, two interfaces in one file), against an explicit "follow existing patterns" review ask.
-- `not-ready-components` — a frontend PR builds UI from raw `<table>`, `<dl>`, `<h1-4>`, `<ul>`, `<button>` or a new `.css` where a ready component exists in the project's component library (see the frontend `CLAUDE.md` section on reusing ready components).
+- `project-pattern-drift` — new code puts files/models/layers where the repo does not keep them (models or layers outside the directories the repo keeps them in, two interfaces in one file), against an explicit "follow existing patterns" review ask.
+- `not-ready-components` — a frontend PR builds UI from raw `<table>`, `<dl>`, `<h1-4>`, `<ul>`, `<button>` or a new `.css` where a ready component exists in the project's component library.

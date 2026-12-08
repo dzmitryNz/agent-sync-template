@@ -203,11 +203,6 @@ PM's check is a comparison with the plan, not a second review and not a rerun:
   in the plan. A missing `Not verified:` line — ask the role for it, do not assume "none".
   `[PM RESULT]` `Not closed:` lists the scenarios still unverified.
 
-- **`Not verified:` in every `[* RESULT]`**: match each entry to the plan's scenarios. A scenario
-  nobody has verified goes to the next `[QA REQUEST]` or into the ClickUp QA steps; record which one
-  in the plan. A missing `Not verified:` line — ask the role for it, do not assume "none".
-  `[PM RESULT]` `Not closed:` lists the scenarios still unverified.
-
 Round limit: the same finding or failure survived three rounds of "fix → check" —
 the approach is wrong, `[PM BLOCKED]` to the user with the history of rounds, not a fourth `[DEV REQUEST]`.
 

@@ -28,13 +28,14 @@ say() { printf '%s\n' "$*"; }
 remote() { ssh -o BatchMode=yes "$RELAY_SSH" "$@"; }
 
 say "== relay target: $RELAY_SSH =="
-remote 'mkdir -p ~/.claude/hooks ~/.claude/channels/telegram ~/.config/tailcat ~/.local/bin'
+remote 'mkdir -p ~/.claude/hooks ~/.claude/channels/telegram ~/.config/tailcat ~/.local/bin ~/bin/lib'
 for f in "${HOOKS[@]}"; do
   scp -q "$SRC_HOOKS/$f" "$RELAY_SSH:~/.claude/hooks/$f"
   remote "chmod +x ~/.claude/hooks/$f"
 done
 scp -q "$ROOT/bin/herdr-notify.sh" "$RELAY_SSH:~/bin/herdr-notify.sh"
-remote 'mkdir -p ~/bin && chmod +x ~/bin/herdr-notify.sh'
+scp -q "$ROOT/bin/lib/compat.sh" "$RELAY_SSH:~/bin/lib/compat.sh"
+remote 'chmod +x ~/bin/herdr-notify.sh'
 
 if [ -x "$HOME/.local/bin/tailcat" ]; then
   scp -q "$HOME/.local/bin/tailcat" "$RELAY_SSH:~/.local/bin/tailcat"
@@ -42,7 +43,7 @@ if [ -x "$HOME/.local/bin/tailcat" ]; then
 fi
 if [ -r "$HOME/.config/herdr-hosts.conf" ]; then
   scp -q "$HOME/.config/herdr-hosts.conf" "$RELAY_SSH:~/.config/herdr-hosts.conf"
-  chmod 600 "$HOME/.config/herdr-hosts.conf" 2>/dev/null || true
+  remote 'chmod 600 ~/.config/herdr-hosts.conf'
 fi
 if [ -r "$HOME/.config/tailcat/known_hosts" ]; then
   scp -q "$HOME/.config/tailcat/known_hosts" "$RELAY_SSH:~/.config/tailcat/known_hosts"
@@ -90,7 +91,8 @@ scp -q "$ROOT/relay/systemd/herdr-notify.service" "$RELAY_SSH:~/.config/systemd/
 scp -q "$ROOT/systemd/herdr-notify.timer" "$RELAY_SSH:~/.config/systemd/user/herdr-notify.timer"
 
 say "== smoke test from the relay =="
-remote '~/.claude/hooks/herdr-spaces.sh list "${H[0]// /}" | head -5' || say "WARN: herdr-spaces failed (check ssh from the relay to the agent host)"
+smoke_host=${H[0]// /}
+remote "~/.claude/hooks/herdr-spaces.sh list $(printf '%q' "$smoke_host") | head -5" || say "WARN: herdr-spaces failed (check ssh from the relay to the agent host)"
 
 remote 'systemctl --user daemon-reload && systemctl --user enable --now telegram-bridge.service herdr-notify.timer'
 say "== enabled telegram-bridge + herdr-notify on the relay =="

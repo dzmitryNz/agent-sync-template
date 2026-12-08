@@ -284,7 +284,7 @@ project-develop
 | `GEO_ALLOWED` | пусто (выключено) | список стран `geo-guard.sh`; пусто — хук ничего не делает |
 | `GEO_IP_TTL` | `60` (`0` — на каждом промпте) | как часто узнавать внешний IP |
 | `GEO_GRACE` | `600` | сколько секунд кэш доверенного IP покрывает полный сбой сервисов IP |
-| `HERDR_NOTIFY_REMOTE` | пусто | ssh-цель для уведомлений herdr, если на этом хосте нет прямого канала |
+| `HERDR_NOTIFY_REMOTE` | пусто | `1` = опрашивать по SSH все хосты из `sessions/` и слать уведомления отсюда (для хоста без прямого канала) |
 | `HERDR_CONTEXT_LIMIT_CLAUDE` / `_CURSOR` / `_DEFAULT` | по агенту | размер окна контекста для колонки `context%` |
 | `GEO_IPS_FILE` | `~/.agent-sync/geo-allowed-ips` | IP без запроса страны |
 | `HERDR_NOTIFY_ENV` | `~/.config/herdr-notify.env` | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` |
@@ -458,7 +458,7 @@ bin/check.sh                            agent-sync-check: поднялся ли 
 | Файл | Что подключает |
 |---|---|
 | `store/.codex/hooks.json` | SessionStart, UserPromptSubmit, Stop, SessionEnd, PreToolUse, Notification: `session-record.sh`, `awake-hook.sh`, `herdr-pane-meta.sh` (`HERDR_META_AGENT=codex`). Большинство записей `async`. |
-| `store/.grok/hooks/agent-sync.json` | То же для Grok (`AGENT=grok`), плюс `geo-guard.sh` (fail-closed) на UserPromptSubmit и Stop-хуки Telegram/observer. |
+| `store/.grok/hooks/agent-sync.json` | То же для Grok (`AGENT=grok`), плюс `geo-guard.sh` (fail-closed) на UserPromptSubmit и Stop-хуки Telegram. |
 | `store/.grok/hooks/herdr.json` | Вызывает `herdr-agent-state.sh`, которым управляет herdr, для agent-state панели; сначала поставьте интеграцию herdr для Grok. |
 | `bin/grok-plan-resume.sh` | SessionStart `source=new` (`/new` и `/clear` в Grok): запускает `plan-resume.sh` как clear и отдаёт план в `systemMessage`. |
 

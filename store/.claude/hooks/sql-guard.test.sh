@@ -16,7 +16,7 @@ DEV='mysql --defaults-extra-file=../acme-creds/dev.cnf acme'
 REP='mysql --defaults-extra-file=../acme-creds/replica.cnf acme'
 STG='mysql --defaults-extra-file=../acme-creds/staging.cnf acme'
 
-expect allow "select" "$DEV -e 'SELECT * FROM packages WHERE id=1'"
+expect allow "select" "$DEV -e 'SELECT * FROM items WHERE id=1'"
 expect allow "non-db command mentioning drop table" "git commit -m 'drop table users'"
 expect allow "delete with where" "$DEV -e \"DELETE FROM t WHERE id=5\""
 expect allow "update with where" "$DEV -e \"UPDATE t SET a=1 WHERE id=5\""

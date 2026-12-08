@@ -21,7 +21,7 @@ case "\$1 \$2" in
 esac
 EOF
 chmod +x "$tmp/herdr"
-run() { HERDR_BIN="$tmp/herdr" HERDR_WORKSPACE_ID=wT XDG_RUNTIME_DIR="$tmp/rt" "$SCRIPT" "$@"; }
+run() { HOME="$tmp/home" HERDR_BIN="$tmp/herdr" HERDR_WORKSPACE_ID=wT XDG_RUNTIME_DIR="$tmp/rt" "$SCRIPT" "$@"; }
 panes() { jq -n --argjson p "$1" '{result:{panes:$p}}' >"$tmp/panes.json"; }
 tabs()  { jq -n --argjson t "$1" '{result:{tabs:$t}}' >"$tmp/tabs.json"; }
 mkdir -p "$tmp/rt/claude-herdr-meta"
@@ -57,5 +57,18 @@ panes '[{"pane_id":"wT:p1","tab_id":"wT:t1","agent_status":"idle"}]'; tabs '[{"t
 : >"$tmp/calls"; out=$(run QA)
 check "p1 not taken as role" "$(grep -q 'tab create' "$tmp/calls"; echo $?)"
 run Docs >/dev/null 2>&1; check "bad role exit 2" $(( $? != 2 ))
+
+# 6. role files: present -> passed to claude; missing -> flags left out
+mkdir -p "$tmp/home/.claude/roles"
+: >"$tmp/home/.claude/roles/role.settings.json"; : >"$tmp/home/.claude/roles/none.mcp.json"
+panes '[{"pane_id":"wT:p1","tab_id":"wT:t1","agent_status":"idle"}]'; tabs '[{"tab_id":"wT:t1","label":"acme"}]'
+: >"$tmp/calls"; run QA >/dev/null
+check "present files passed" "$(grep -q -- "--settings $tmp/home/.claude/roles/role.settings.json --strict-mcp-config --mcp-config $tmp/home/.claude/roles/none.mcp.json" "$tmp/calls"; echo $?)"
+rm -f "$tmp/home/.claude/roles/"*.json "$tmp/rt/claude-herdr-meta/"role-*
+panes '[{"pane_id":"wT:p1","tab_id":"wT:t1","agent_status":"idle"}]'
+: >"$tmp/calls"; run QA >/dev/null; rc=$?
+check "missing files: still starts" $rc
+check "missing files: flags left out" "$(grep 'agent start' "$tmp/calls" | grep -q -e '--settings' -e '--mcp-config'; echo $(( $? == 0 )))"
+check "missing files: model kept" "$(grep -q 'agent start .*-- --model haiku --effort low *$' "$tmp/calls"; echo $?)"
 
 exit $fail

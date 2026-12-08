@@ -10,11 +10,14 @@ for _compat in "$(dirname "$(readlink -f "$0")")/../../../bin/lib/compat.sh" "${
 herdr=${HERDR_BIN:-herdr}
 role=${1:-}; new=0; [ "${2:-}" = --new ] && new=1
 roles="$HOME/.claude/roles"
+# a flag whose file is missing is left out (generic files ship in store/.claude/roles/)
 case "$role" in
-  Developer) args=(--model sonnet --settings "$roles/role.settings.json" --strict-mcp-config --mcp-config "$roles/codegraph.mcp.json") ;;
-  QA)        args=(--model haiku --effort low --settings "$roles/role.settings.json" --strict-mcp-config --mcp-config "$roles/none.mcp.json") ;;
+  Developer) args=(--model sonnet); settings=role.settings.json; mcp=codegraph.mcp.json ;;
+  QA)        args=(--model haiku --effort low); settings=role.settings.json; mcp=none.mcp.json ;;
   *) echo "usage: herdr-task-role.sh <Developer|QA> [--new]" >&2; exit 2 ;;
 esac
+[ -f "$roles/$settings" ] && args+=(--settings "$roles/$settings")
+[ -f "$roles/$mcp" ] && args+=(--strict-mcp-config --mcp-config "$roles/$mcp")
 ws=${HERDR_WORKSPACE_ID:?not in a herdr pane}
 dir="${XDG_RUNTIME_DIR:-/tmp}/claude-herdr-meta"; mkdir -p "$dir"
 role_of() { local f="$dir/role-${1//[^A-Za-z0-9]/_}"; [ -s "$f" ] && head -1 "$f"; }
