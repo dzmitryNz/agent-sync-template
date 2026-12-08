@@ -108,7 +108,7 @@ t_symlinked_memdir() {
 }
 
 t_host_specific_skipped() {
-  mkdir -p "$PROJECT_ROOT/.claude" "$PROJECT_ROOT/img" "$PROJECT_ROOT/admin/.git" "$MEM/domain/api"
+  mkdir -p "$PROJECT_ROOT/.claude" "$PROJECT_ROOT/img" "$PROJECT_ROOT/api/.git" "$MEM/domain/api"
   : > "$MEM/domain/api/billing.md"
   mem domain/repoA/x.md 'Skip `~/.ssh/id_x`, `/mnt/nas/y`, `/home/other/z`, `/health/ready`, `repoA/.env.develop`, `.claude/settings.json`, `img/x:latest`, `repoA/.../b.ts`, `./.env`, `.env.staging`; domain link `api/billing.md`.'
   local out; out="$("$SCRIPT" "$MEM")"

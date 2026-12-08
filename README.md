@@ -441,6 +441,8 @@ QA and role helpers in `store/.claude/hooks/` (not hooks, run by the role agents
 | `herdr-agents-table.sh` | Table of the local herdr spaces: space, agent, state, detail. |
 | `herdr-pane-board.sh` | Library for `herdr-pane-meta.sh` (sourced): the task and waiting columns from the `[… REQUEST]` prompt, and a plain-text question as the last reply marks the pane as waiting for the user. |
 
+The files in `store/.claude/roles` are stubs: put the role's MCP servers and deny rules there; an empty `mcpServers` means the role tab starts with no MCP servers.
+
 `bin/role-transcripts-clean.sh [--older-than-days N] [--apply] [--remote]` lists (dry run by default) or deletes transcripts of standing role agents, found by `bin/role-agent-prompts.ere`. Ordinary sessions are not touched. `--remote` also deletes the copies on `HISTORY_REMOTE`.
 
 ## Cursor hooks

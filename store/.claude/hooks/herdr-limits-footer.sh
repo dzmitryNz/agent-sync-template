@@ -2,7 +2,7 @@
 # LIMITS block for Telegram relay (runs on a host with herdr + usage caches).
 # Reset times use HERDR_LIMITS_TZ (for example UTC or Europe/Berlin); unset = the system timezone.
 set -u
-for _compat in "$(dirname "$(readlink -f "$0")")/../../../bin/lib/compat.sh" "${SYNC_HOME:-$HOME/.agent-sync}/bin/lib/compat.sh"; do [ -f "$_compat" ] && { . "$_compat" || exit 1; break; }; done
+for _compat in "$(dirname "$(readlink -f "$0")")/../../../bin/lib/compat.sh" "${SYNC_HOME:-$HOME/.agent-sync}/bin/lib/compat.sh" "$HOME/bin/lib/compat.sh"; do [ -f "$_compat" ] && { . "$_compat" || exit 1; break; }; done
 [ -n "${HERDR_LIMITS_TZ:-}" ] && export TZ=$HERDR_LIMITS_TZ
 tz=${TZ:-system timezone}
 echo "LIMITS (reset times: $tz)"
