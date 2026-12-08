@@ -3,8 +3,11 @@
 # Attached to SessionStart / UserPromptSubmit / PreToolUse / Notification / Stop / SessionEnd.
 # The event is taken from hook_event_name in the JSON on stdin — one script for all hooks.
 #
-# IMPORTANT about the herdr API: report-metadata REPLACES the whole set of fields of the given --source,
-# it does not merge. So every time we send the full set (display-agent + title +
+# IMPORTANT about the herdr API (0.9+): report-metadata for a built-in claude/cursor
+# agent must pass --agent <kind>, otherwise the label in Agents may not update.
+# See the herdr docs, integrations -> Custom status labels.
+# report-metadata REPLACES the whole set of fields of the given --source, it does not
+# merge. So every time we send the full set (display-agent + title +
 # all state-labels), and whatever is missing in the current event is taken from the state file.
 # And --seq must grow strictly: two calls in the same millisecond — the second is silently lost.
 #
@@ -40,6 +43,11 @@ SHARED_USAGE_LAST=""
 
 # limit-pace.sh lives in the agent-sync bin/ next to store/; the hook is read through a symlink.
 LIMIT_PACE_BIN="${LIMIT_PACE_BIN:-$(dirname "$(readlink -f "$0")")/../../../bin/limit-pace.sh}"
+BOARD_LIB="$(dirname "$(readlink -f "$0")")/herdr-pane-board.sh"
+# shellcheck source=herdr-pane-board.sh
+[ -f "$BOARD_LIB" ] && . "$BOARD_LIB"
+
+BOARD_TASK=""; BOARD_WAIT="-"
 
 # pace_emoji <used %> <reset epoch> <window sec> -> arrow or empty. Herdr font cannot draw emoji.
 pace_emoji() {
@@ -91,7 +99,8 @@ usage_pct_shared() {
     local usage_json
     usage_json=$(env -u HERDR_ENV -u HERDR_PANE_ID timeout 20 claude -p /usage --output-format json 2>/dev/null)
     local usage_text session_pct week_pct session_reset week_reset
-    usage_text=$(jq -r '.result // ""' <<<"$usage_json" 2>/dev/null)
+    # CLI ≥2.1.319 returns an array of events; older ones a single result object
+    usage_text=$(jq -r 'if type == "array" then (map(select(.type == "result")) | last | .result) else .result end // ""' <<<"$usage_json" 2>/dev/null)
     session_pct=$(sed -n 's/^Current session: \([0-9]\{1,3\}\)% used.*/\1/p' <<<"$usage_text" | head -1)
     # The weekly limit comes in the same answer; it matters more than the five-hour one —
     # that one is released by evening, but the weekly one can run out on Wednesday.
@@ -149,19 +158,84 @@ clip() {
 }
 
 # Previous state
-TITLE=""; WORKING=""; BLOCKED=""; LAST_SEQ=0; LAST_USAGE_TS=0; USAGE=""
+TITLE=""; WORKING=""; BLOCKED=""; LAST_SEQ=0; LAST_USAGE_TS=0; USAGE=""; CONTEXT_PCT=""
+TASK=""; WAITING="-"
 # shellcheck disable=SC1090
 [ -f "$STATE_FILE" ] && . "$STATE_FILE"
 # usage-limits is the Claude subscription. Cursor has its own Auto/API; do not show Claude % there.
 [ "$AGENT_NAME" = claude ] || USAGE=""
+# CONTEXT_PCT is per-pane, shared by claude/cursor: herdr-spaces list reads
+# tokens.context_pct from pane list instead of a pane read per space.
+
+# Context window limit (same env as herdr-spaces.sh).
+context_limit_for_agent() {
+  case "${1:-$AGENT_NAME}" in
+    cursor|Cursor) printf '%s' "${HERDR_CONTEXT_LIMIT_CURSOR:-1000000}" ;;
+    claude|Claude) printf '%s' "${HERDR_CONTEXT_LIMIT_CLAUDE:-200000}" ;;
+    *)             printf '%s' "${HERDR_CONTEXT_LIMIT_DEFAULT:-${HERDR_CONTEXT_LIMIT_CLAUDE:-200000}}" ;;
+  esac
+}
+
+# Max token count from pane footer text ("76879 tokens", "18.85k tokens").
+tokens_max_from_text() {
+  local text=$1 line max=0 cur ipart fpart flen
+  while IFS= read -r line || [ -n "$line" ]; do
+    cur=0
+    if [[ "$line" =~ ([0-9]{1,9})[[:space:]]+tokens ]]; then
+      cur="${BASH_REMATCH[1]}"
+    elif [[ "$line" =~ ([0-9]+)\.([0-9]+)k[[:space:]]+tokens ]]; then
+      ipart="${BASH_REMATCH[1]}"
+      fpart="${BASH_REMATCH[2]}"
+      flen=${#fpart}
+      # 10#: otherwise an fpart with a leading zero (19.08k -> 08) is read by bash as octal
+      cur=$(( ipart * 1000 + 10#$fpart * 1000 / (10 ** flen) ))
+    elif [[ "$line" =~ ([0-9]+)k[[:space:]]+tokens ]]; then
+      cur=$(( BASH_REMATCH[1] * 1000 ))
+    fi
+    [ "$cur" -gt "$max" ] && max=$cur
+  done <<<"$text"
+  [ "$max" -gt 0 ] && printf '%s' "$max"
+}
+
+# Context size from the Claude transcript (like context-guard.sh): input + cache.
+tokens_from_transcript() {
+  local path=$1
+  [ -f "$path" ] || return 0
+  tail -n 400 "$path" 2>/dev/null \
+    | jq -R 'fromjson? | select(.type == "assistant" and (.isSidechain | not))
+        | .message.usage // empty
+        | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0)' 2>/dev/null \
+    | tail -n 1
+}
+
+# On Stop: refresh CONTEXT_PCT. The transcript first (Claude), else the footer of our own pane.
+refresh_context_pct() {
+  local tokens="" limit pct transcript read_out
+  transcript=$(jq -r '.transcript_path // empty' <<<"$payload" 2>/dev/null)
+  [ -n "$transcript" ] && [ -f "$transcript" ] && tokens=$(tokens_from_transcript "$transcript")
+  case "$tokens" in ''|*[!0-9]*) tokens="" ;; esac
+  if [ -z "$tokens" ] || [ "$tokens" -eq 0 ]; then
+    read_out=$(timeout 6 herdr pane read "$HERDR_PANE_ID" --source recent-unwrapped --lines 200 2>/dev/null) || true
+    tokens=$(tokens_max_from_text "$read_out")
+  fi
+  case "$tokens" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$tokens" -eq 0 ] && return 0
+  limit=$(context_limit_for_agent)
+  case "$limit" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$limit" -eq 0 ] && return 0
+  pct=$(( tokens * 100 / limit ))
+  [ "$pct" -gt 100 ] && pct=100
+  CONTEXT_PCT=$pct
+}
 
 # The sidebar (Agents section) draws only display_agent + the label under it — it has no
-# place for arbitrary metadata: --token is visible in `pane get`, but is
+# place for arbitrary metadata: --token is visible in `pane get`/`pane list`, but is
 # not rendered anywhere visually (checked on 0.8.2). So usage is glued
-# to display_agent, not sent as a separate --token.
+# to display_agent. context% for herdr-spaces goes as a separate --token context_pct
+# (report-metadata replaces the whole set of the source: send the token on every event).
 
 if [ "$event" = "SessionEnd" ]; then
-  herdr pane report-metadata "$HERDR_PANE_ID" --source "$SOURCE" \
+  herdr pane report-metadata "$HERDR_PANE_ID" --source "$SOURCE" --agent "$AGENT_NAME" \
     --clear-title --clear-display-agent --clear-state-labels >/dev/null 2>&1
   [ -n "${HERDR_TAB_ID:-}" ] && herdr tab rename "$HERDR_TAB_ID" "" >/dev/null 2>&1
   rm -f "$STATE_FILE"
@@ -178,6 +252,22 @@ case "$event" in
     TITLE=$(clip "$prompt" 60)
     WORKING=$(clip "$prompt" 40)
     BLOCKED=""
+    if declare -F board_parse_prompt >/dev/null 2>&1; then
+      board_clear_plain_question
+      BOARD_WS_STANDING=0
+      if [ -n "${HERDR_WORKSPACE_ID:-}" ]; then
+        _wl=$(herdr workspace get "$HERDR_WORKSPACE_ID" 2>/dev/null \
+          | jq -r '.result.workspace.label // empty' 2>/dev/null)
+        for _st in PM QA Review Developer DB Logs DevOps Docs Cleaner; do
+          if [ "$_wl" = "$_st" ] || [[ "$_wl" == "$_st"[-_]* ]] || [[ "$_wl" == "$_st " ]]; then
+            BOARD_WS_STANDING=1; break
+          fi
+        done
+      fi
+      board_parse_prompt "$prompt"
+      TASK="$BOARD_TASK"
+      WAITING="$BOARD_WAIT"
+    fi
     ;;
   PreToolUse)
     tool=$(jq -r '.tool_name // ""' <<<"$payload" 2>/dev/null)
@@ -199,10 +289,21 @@ case "$event" in
     ;;
   Notification)
     BLOCKED=$(clip "$(jq -r '.message // "input needed"' <<<"$payload" 2>/dev/null)" 40)
+    WAITING="user"
     ;;
   Stop|SubagentStop)
     WORKING="thinking"
     BLOCKED=""
+    refresh_context_pct
+
+    # Plain-text question: metadata wait=user + blocked label; notify via herdr-notify (not report-agent).
+    if [ "$event" = Stop ] && [ -f "$BOARD_LIB" ] && declare -F board_apply_plain_question_stop >/dev/null 2>&1; then
+      _tr=$(jq -r '.transcript_path // ""' <<<"$payload" 2>/dev/null)
+      if [ -n "$_tr" ] && board_apply_plain_question_stop "$_tr"; then
+        TASK="${TASK:-$BOARD_TASK}"
+        WAITING=user
+      fi
+    fi
 
     # /usage and the transcript format are Claude. For Cursor that is a foreign limit.
     if [ "$AGENT_NAME" = claude ]; then
@@ -304,7 +405,8 @@ refresh_other_claude_panes() {
       '.result.agents[] | select(.pane_id == $p) | .cwd // ""' <<<"$agents_json" 2>/dev/null)
     [ -n "$agent_cwd" ] || continue
 
-    local o_title="" o_working="" o_blocked="" o_last_seq=0 o_last_usage_ts=0
+    local o_title="" o_working="" o_blocked="" o_last_seq=0 o_last_usage_ts=0 o_context_pct=""
+    TITLE=""; WORKING=""; BLOCKED=""; LAST_SEQ=0; LAST_USAGE_TS=0; USAGE=""; CONTEXT_PCT=""
     # shellcheck disable=SC1090
     . "$sf"
     o_title="${TITLE:-}"
@@ -312,6 +414,7 @@ refresh_other_claude_panes() {
     o_blocked="${BLOCKED:-}"
     o_last_seq="${LAST_SEQ:-0}"
     o_last_usage_ts="${LAST_USAGE_TS:-0}"
+    o_context_pct="${CONTEXT_PCT:-}"
 
     local o_project o_branch o_where o_ready o_who o_seq
     o_project=$(basename "$agent_cwd")
@@ -330,7 +433,7 @@ refresh_other_claude_panes() {
     [ "$o_seq" -gt "$o_last_seq" ] 2>/dev/null || o_seq=$((o_last_seq + 1))
 
     o_args=(
-      --source "$SOURCE" --seq "$o_seq" --ttl-ms "$TTL_MS"
+      --source "$SOURCE" --agent "$AGENT_NAME" --seq "$o_seq" --ttl-ms "$TTL_MS"
       --display-agent "$(clip "$o_who" 40)"
       --title "$o_title"
       --state-label "idle=$o_ready"
@@ -338,6 +441,7 @@ refresh_other_claude_panes() {
     )
     [ -n "$o_working" ] && o_args+=(--state-label "working=$o_working")
     [ -n "$o_blocked" ] && o_args+=(--state-label "blocked=$o_blocked")
+    [ -n "$o_context_pct" ] && o_args+=(--token "context_pct=$o_context_pct")
     herdr pane report-metadata "$pane_id" "${o_args[@]}" >/dev/null 2>&1
 
     {
@@ -347,6 +451,7 @@ refresh_other_claude_panes() {
       printf 'LAST_SEQ=%s\n' "$o_seq"
       printf 'LAST_USAGE_TS=%s\n' "$o_last_usage_ts"
       printf 'USAGE=%q\n' "$new_usage"
+      printf 'CONTEXT_PCT=%s\n' "$o_context_pct"
     } > "$sf"
   done < <(jq -r --arg a "$AGENT_NAME" \
     '.result.agents[] | select(.agent == $a) | .pane_id' <<<"$agents_json" 2>/dev/null)
@@ -421,7 +526,7 @@ ready="ready · $project"
 [ -n "$branch" ] && [ "$branch" != "HEAD" ] && ready="$ready · $branch"
 
 args=(
-  --source "$SOURCE" --seq "$seq_num" --ttl-ms "$TTL_MS"
+  --source "$SOURCE" --agent "$AGENT_NAME" --seq "$seq_num" --ttl-ms "$TTL_MS"
   --display-agent "$(clip "$who" 40)"
   --title "$TITLE"
   --state-label "idle=$ready"
@@ -429,6 +534,9 @@ args=(
 )
 [ -n "$WORKING" ] && args+=(--state-label "working=$WORKING")
 [ -n "$BLOCKED" ] && args+=(--state-label "blocked=$BLOCKED")
+[ -n "$CONTEXT_PCT" ] && args+=(--token "context_pct=$CONTEXT_PCT")
+[ -n "${TASK:-}" ] && args+=(--token "task=$(clip "$TASK" 40)")
+[ -n "${WAITING:-}" ] && args+=(--token "wait=$(clip "$WAITING" 20)")
 
 herdr pane report-metadata "$HERDR_PANE_ID" "${args[@]}" >/dev/null 2>&1
 
@@ -458,6 +566,9 @@ fi
 # the frame in this layout (one pane per tab) has no visible place. So the same
 # "who" is duplicated there too.
 if [ -n "${HERDR_TAB_ID:-}" ]; then
+  # role tab in a task space (herdr-role-label.sh): keep the role first in the label
+  role_file="$STATE_DIR/role-${HERDR_PANE_ID//[^A-Za-z0-9]/_}"
+  [ -s "$role_file" ] && tree_label="$(head -1 "$role_file") · $tree_label"
   herdr tab rename "$HERDR_TAB_ID" "$(clip "$tree_label" 40)" >/dev/null 2>&1
 fi
 
@@ -468,6 +579,9 @@ fi
   printf 'LAST_SEQ=%s\n' "$seq_num"
   printf 'LAST_USAGE_TS=%s\n' "$LAST_USAGE_TS"
   printf 'USAGE=%q\n' "$USAGE"
+  printf 'CONTEXT_PCT=%s\n' "$CONTEXT_PCT"
+  printf 'TASK=%q\n' "${TASK:-}"
+  printf 'WAITING=%q\n' "${WAITING:--}"
 } > "$STATE_FILE"
 
 if [ "${USAGE_REFRESHED:-0}" = 1 ] && [ -n "${USAGE:-}" ]; then

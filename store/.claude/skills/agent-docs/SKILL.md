@@ -108,6 +108,8 @@ from all of them before writing, but still produce one page.
 
 Before anything else, give the workspace its label — the user should not rename it by hand:
 
+First run `~/.claude/hooks/herdr-role-label.sh Docs`. `tab:Docs` = this pane is not the first one in its space (a role tab in a task space): the helper named the tab, the hook keeps `Docs · <branch>` there; do **not** rename the workspace, its label belongs to the PM pane `<ws>:p1`. `space` = rename the workspace as below. `skip` = no herdr, skip the step.
+
 ```bash
 herdr workspace get $HERDR_WORKSPACE_ID   # current label
 herdr workspace list                      # which "Docs" / "Docs N" labels are taken
@@ -150,7 +152,9 @@ for a missing fact — that's a second research pass and it shows in the doc.
 4. **Existing docs** — search the ClickUp Documentation space (workspace
    `{{CLICKUP_WORKSPACE_ID}}`, doc `{{CLICKUP_DOC_ID}}`) for a page already covering this feature
    or area (`clickup_list_document_pages` / `clickup_get_document_pages`,
-   scanning titles/folders for the feature name). This decides update vs.
+   scanning titles/folders for the feature name). Use the section id map in
+   `{{PROJECT_NAME}}-clickup-docs` ("Finding a page") and `max_page_depth: 2` at most:
+   the full tree is ~35k chars of daily reports. This decides update vs.
    create in step 4.
 
 5. **Existing domain notes** — `memory/domain/<repo>/*.md` for every touched

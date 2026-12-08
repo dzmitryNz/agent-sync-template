@@ -30,6 +30,10 @@ if [ "\$1" = agent ] && [ "\$2" = list ]; then
   cat "$TMP/agent-list.json" 2>/dev/null || printf '{"result":{"agents":[]}}'
   exit 0
 fi
+if [ "\$1" = pane ] && [ "\$2" = read ]; then
+  if [ -f "$TMP/pane-read.txt" ]; then cat "$TMP/pane-read.txt"; exit 0; fi
+  exit 0
+fi
 printf '%s' "\$1" >> "$TMP/herdr.log"
 shift
 for a in "\$@"; do printf '\t%s' "\$a" >> "$TMP/herdr.log"; done
@@ -309,6 +313,48 @@ t_fanout_usage() {
   check "second pane state updated" grep -q 'USAGE=.*24%' "$state_dir/w9_p2"
 }
 
+# The pane has not caught a Stop yet: the percent must come from the shared cache, not from state.
+t_usage_from_shared_cache() {
+  local state="$XDG_RUNTIME_DIR/claude-herdr-meta/w9_p1"
+  local cache="$XDG_RUNTIME_DIR/claude-herdr-meta/usage-shared"
+  printf 'USAGE=%q\nLAST_SEQ=1\nLAST_USAGE_TS=0\nTITLE=\nWORKING=\nBLOCKED=\n' '' > "$state"
+  printf 'SHARED_TS=%s\nSHARED_PCT=%q\n' "$(date +%s)" '↑25% · W ↓99%' > "$cache"
+  fire UserPromptSubmit "$PROJ" "show the limit"
+  local d; d="$(display_agent)"
+  check "session percent from the cache" grep -q '25%' <<<"$d"
+  check "weekly percent from the cache"  grep -q '99%' <<<"$d"
+}
+
+# context% -> --token context_pct (Claude transcript, 200k limit -> 20%)
+t_context_pct_token() {
+  local tr="$TMP/transcript.jsonl"
+  printf '%s\n' '{"type":"assistant","message":{"usage":{"input_tokens":30000,"cache_read_input_tokens":10000,"cache_creation_input_tokens":0}}}' > "$tr"
+  rm -f "$TMP/herdr.log"
+  jq -nc --arg e Stop --arg c "$PROJ" --arg t "$tr" \
+    '{hook_event_name:$e, cwd:$c, transcript_path:$t}' | "$HOOK" >/dev/null 2>&1
+  local tok; tok="$(opt_value --token)"
+  check "token context_pct from the transcript" [ "$tok" = "context_pct=20" ]
+  # the next event without a recount must resend the same token
+  rm -f "$TMP/herdr.log"
+  fire UserPromptSubmit "$PROJ" "once more"
+  tok="$(opt_value --token)"
+  check "token resent from state" [ "$tok" = "context_pct=20" ]
+}
+
+# Fallback: the pane footer (Cursor / no usage in the transcript)
+t_context_pct_from_pane_read() {
+  printf '%s\n' '  19.08k tokens' > "$TMP/pane-read.txt"
+  export HERDR_CONTEXT_LIMIT_CLAUDE=200000
+  rm -f "$TMP/herdr.log" "$XDG_RUNTIME_DIR/claude-herdr-meta/w9_p1"
+  fire Stop "$PROJ"
+  local tok; tok="$(opt_value --token)"
+  # 19080 / 200000 = 9%
+  check "token context_pct from pane read" [ "$tok" = "context_pct=9" ]
+}
+
+run_test "percent from the shared cache without a Stop" t_usage_from_shared_cache
+run_test "context% token from the transcript"   t_context_pct_token
+run_test "context% token from pane read"     t_context_pct_from_pane_read
 run_test "fresh /usage on every Claude pane" t_fanout_usage
 run_test "near the limit the cache is shorter"          t_cache_ttl_adaptive
 run_test "near the edge the mark is more insistent"          t_marker_severity

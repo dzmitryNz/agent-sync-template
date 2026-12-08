@@ -24,6 +24,35 @@ no unsolicited advice beyond the question. Length matches the complexity of the 
 fix needs no paragraph of explanation, and a multi-step task must not be cut down to the point of
 losing meaning. Code changes are surgical (Edit), not whole-file rewrites, unless a refactor was requested.
 
+## Questions to the user
+
+When the user must answer (decision, access, merge, confirmation), never bury the only question inside
+a long report. Put it in a **final** visible block after the status text.
+
+**Discrete options** — use `AskUserQuestion` (pane goes `blocked`; `herdr-notify` may Telegram after ~10 min).
+
+**Open question or options + context** — still end with this block (works with plain-text `idle` too;
+`[awaiting-user]` drives metadata and notify for plain-text questions):
+
+```markdown
+---
+
+[awaiting-user]
+
+**❓ Question**
+
+<One short paragraph in the user's language: what you need and what happens next.>
+
+---
+```
+
+Rules:
+- One main question per message when possible; if you used `AskUserQuestion`, repeat the chosen issue in one line under **❓ Question**.
+- Heading **❓ Question** is required in user chat (long analyses).
+- Do not rely on a trailing `?` lost in a wall of text.
+- Role agents (`[PM BLOCKED]`, etc.): same block when writing to the user or to `From: user`.
+- Do not send Telegram yourself.
+
 ## Credentials
 
 Never store passwords, tokens or keys on your own initiative anywhere: not in CLAUDE.md/AGENTS.md,
@@ -111,6 +140,33 @@ When a plan is ready for ExitPlanMode, immediately write a ready `[PM REQUEST]` 
 agent in chat (skill `agent-pm`): task link, plan path, repos, essence, steps, deploy order.
 Do not include this block in the plan file.
 
+Plans are the only input for role agents: they do not open the tracker.
+
+Limits: by default work until the 5h limit is at 100% (the weekly one at 98%). Do not ask "continue on
+paid credits or wait for the reset?" before that. At 90% the `[agent-sync]` warning means: save
+progress to the plan, then go on. At the stop point the `ondemand-guard` hook says stop: write the
+next step into the plan and stop. PM also limits new work from 90% (section "Limit budget" in the
+`agent-pm` skill).
+
+## Side tasks: write to do-later, do not switch
+
+When something comes up that is not part of the current task (a bug noticed in passing, an idea,
+a cleanup, "and also we should..."), do not do it and do not lose it: append one line
+(`- [ ] YYYY-MM-DD <project>: <what> (session <first 8 chars of id>)`) and tell the user in one line.
+Where: `do-later.md` in the project's memory dir, one file per project group:
+`~/.claude/projects/<project-dir>/memory/do-later.md`, with a separate file for personal projects
+and anything outside work. Never read or write the personal file from a work session, or the other
+way round. Do it right away, without asking, when the user says "will do later" (or "write it down /
+postpone" about a side thing): the item is what was just discussed. Done items are deleted from the file.
+
+## Memory: archive, do not delete
+
+A memory that is replaced by a newer one or turned out wrong is archived, not deleted:
+`~/.agent-sync/bin/memory-archive.sh <old> <new>` or `<old> --reason "<why>"` (moves it to
+`memory/archive/`, links old and new, drops the index line, lists files that still link `[[old]]`:
+fix those links). A memory with `stale:` in its metadata or `[stale]` in MEMORY.md names a path
+that no longer exists: verify before relying on it, then fix the path or archive the memory.
+
 ## Subagent models
 
 Search subtasks ("find where X lives", "read and summarize", `Explore`) run with `model: haiku`;
@@ -178,6 +234,9 @@ codegraph/rg/gh rules above; don't duplicate them, extend them.
 - **Polling is a step too.** A command that hasn't finished is not new information; every status
   check rereads the whole context. Wait in large intervals (from 30 seconds, minutes for
   builds/tests), don't hammer once a second.
+- **Read a file you will edit with `Read`, not Bash.** `sed -n`/`cat` reads do not count for
+  `Edit`/`Write`, which then fail with "File has not been read yet". After that error, call `Read`
+  (with `offset`/`limit`), never re-read via Bash. Bash reads are for files you will not touch.
 - Don't build a verification harness/tests the task didn't ask for: verify the claim with the
   shortest command that measures it. If saving a step risks a wrong result, don't save:
   correctness and the task's explicit requirements matter more.

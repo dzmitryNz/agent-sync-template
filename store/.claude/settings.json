@@ -37,8 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh",
-            "async": true
+            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh"
           },
           {
             "type": "command",
@@ -57,8 +56,7 @@
           },
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh",
-            "async": true
+            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh"
           },
           {
             "type": "command",
@@ -90,8 +88,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh",
-            "async": true
+            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh"
           },
           {
             "type": "command",
@@ -112,7 +109,7 @@
           {
             "type": "command",
             "command": "$HOME/.claude/hooks/herdr-pane-meta.sh",
-            "async": true
+            "timeout": 30
           },
           {
             "type": "command",
@@ -137,13 +134,23 @@
         ]
       }
     ],
-    "SessionEnd": [
+    "SubagentStop": [
       {
         "hooks": [
           {
             "type": "command",
             "command": "$HOME/.claude/hooks/herdr-pane-meta.sh",
-            "async": true
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh"
           },
           {
             "type": "command",
@@ -164,8 +171,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh",
-            "async": true
+            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh"
           }
         ]
       },

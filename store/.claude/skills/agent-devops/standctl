@@ -88,6 +88,18 @@ check_devops_space() {
   fi
 }
 
+warn_if_behind_base() {
+  # A shared checkout (not under .worktrees) that lags origin/<base> runs old code (SKILL.md Pitfalls 1).
+  local svc="$1" dir="$2" base="${PROJECT_BASE_BRANCH:-main}" behind
+  case "$dir" in */.worktrees/*) return 0 ;; esac
+  git -C "$dir" fetch -q origin "$base" 2>/dev/null || return 0
+  behind="$(git -C "$dir" rev-list --count "HEAD..origin/${base}" 2>/dev/null || echo 0)"
+  if [ "${behind:-0}" -gt 0 ]; then
+    info "WARNING ${svc}: ${dir} is ${behind} commits behind origin/${base}; pass --svc ${svc}=<fresh ${base} worktree> (wt-new <repo> stand-${base} --base ${base} --env)"
+  fi
+  return 0
+}
+
 cmd_preflight() {
   need_cmds
   local db_mode="$STAND_DEFAULT_DB" profile="$STAND_DEFAULT_PROFILE"
@@ -369,6 +381,7 @@ cmd_up() {
     svc="$(canonical_svc_name "$svc")"
     dir="${SVC_DIR[$svc]:-$(default_dir_for "$svc")}"
     [ -d "$dir" ] || die "missing dir for ${svc}: ${dir}"
+    warn_if_behind_base "$svc" "$dir"
     spec="$(build_service_json "$svc" "$dir" "$db_mode")"
     services_json="$(jq --arg n "$svc" --argjson s "$spec" '. + {($n): $s}' <<<"$services_json")"
   done

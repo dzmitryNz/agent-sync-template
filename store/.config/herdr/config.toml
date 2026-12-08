@@ -3,3 +3,6 @@ onboarding = false
 [ui]
 # Pane labels stay at the herdr default.
 agent_panel_sort = "spaces"
+
+[ui.toast]
+delay_seconds = 10

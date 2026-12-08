@@ -43,12 +43,44 @@ KEY_ALIASES = {
     'test-gap': ('correctness', 'test-gap'),
     'mirror-implementation': ('correctness', 'test-mirrors-impl'),
     'test-mirrors-impl': ('correctness', 'test-mirrors-impl'),
+    'qa-steps': ('style', 'pr-body-inaccurate'),
+    'comment-accuracy': ('style', 'stale-comment'),
+    'doc-stale-claim': ('style', 'stale-comment'),
+    'plan-stale': ('style', 'stale-comment'),
+    'missing-edge-case': ('correctness', 'test-gap'),
+    'boundary': ('correctness', 'test-gap'),
+    'sibling-pattern': ('correctness', 'sibling-branch-missed'),
+    'out-of-order-response': ('correctness', 'async-ordering'),
+    # weak-test variants fold into test-mirrors-impl
+    'mirror-impl': ('correctness', 'test-mirrors-impl'),
+    'mirrors-implementation': ('correctness', 'test-mirrors-impl'),
+    'mock-reimplements-logic': ('correctness', 'test-mirrors-impl'),
+    'vacuous-assertion': ('correctness', 'test-mirrors-impl'),
+    'test-vacuous-assertion': ('correctness', 'test-mirrors-impl'),
+    'weak-assert': ('correctness', 'test-mirrors-impl'),
+    'missing-coverage': ('correctness', 'test-gap'),
+    'coverage': ('correctness', 'test-gap'),
+    'comment-length': ('style', 'comment-verbose'),
 }
+# Categories outside the five -> canonical category; the key stays.
+CAT_ALIASES = {
+    'docs': 'style', 'pr': 'style', 'ui': 'style', 'process': 'style',
+    'tests': 'correctness', 'async': 'correctness', 'state': 'correctness',
+    'consistency': 'correctness', 'react': 'correctness', 'types': 'correctness',
+    'api': 'correctness', 'fe': 'correctness', 'test': 'correctness',
+    'ux': 'style',
+    'perf': 'efficiency', 'ops': 'efficiency', 'audit': 'security',
+}
+CATS = {'correctness', 'simplification', 'efficiency', 'security', 'style'}
 
 
 def canonical(cat, key):
     if key in KEY_ALIASES:
         return KEY_ALIASES[key]
+    if cat in CAT_ALIASES:
+        return CAT_ALIASES[cat], key
+    if cat not in CATS:
+        return f'{cat}?', key
     return cat, key
 
 
@@ -192,6 +224,12 @@ def main():
                     seen.add(rid)
                     reviews += 1
                     for it in r['items']:
+                        # Same finding sits in the reviewer's and the author's transcript,
+                        # often with another repo label (from cwd): dedup by PR number + text.
+                        fid = (r['pr'], it['text'][:200])
+                        if fid in seen:
+                            continue
+                        seen.add(fid)
                         entry = (r['repo'], r['pr'], it['sev'], it['text'])
                         if it['key']:
                             by_key[(it['cat'], it['key'])].append(entry)
@@ -204,10 +242,12 @@ def main():
     shown = 0
     for (cat, key), v in sorted(by_key.items(), key=lambda kv: -len(kv[1])):
         prs = sorted({f'{r}#{p}' for r, p, *_ in v})
-        if len(prs) < a.min_repeat:
+        # Repo labels are unreliable, so the PR count is by number; '?' counts once.
+        nums = {p for _, p, *_ in v}
+        if len(nums) < a.min_repeat:
             continue
         shown += 1
-        print(f'- [{cat}/{key}] {len(v)}x, PR: {", ".join(prs)}')
+        print(f'- [{cat}/{key}] {len(v)}x, {len(nums)} PR: {", ".join(prs)}')
         for r, p, sev, text in v[:4]:
             print(f'    {r}#{p} ({sev}) {text[:180]}')
         print()

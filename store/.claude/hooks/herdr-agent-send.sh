@@ -9,7 +9,7 @@
 #   ssh-auth   Tailscale asks for re-authorization and there is no tailcat fallback (no address set)
 #   ssh-down   the host is unreachable over both channels
 #   send-fail  the channel works, but herdr prompt returned an error
-# The channel is the same as in herdr-host-ping.sh: Tailscale SSH first, tailcat if it fails
+# The channel is the same as in herdr-host-ping.sh: tailcat first (if an address is set), Tailscale SSH if it fails
 # (~/.config/herdr-hosts.conf, agent-sync README "Cross-host SSH via tailcat").
 set -u
 for _compat in "$(dirname "$(readlink -f "$0")")/../../../bin/lib/compat.sh" "${SYNC_HOME:-$HOME/.agent-sync}/bin/lib/compat.sh"; do [ -f "$_compat" ] && { . "$_compat" || exit 1; break; }; done
@@ -33,21 +33,21 @@ user=$(jq -r '.home' ~/.agent-sync/sessions/"$host"/*.json 2>/dev/null | sort -u
 user=${user:-$USER}
 P='[ -d /run/user/$(id -u) ] && export XDG_RUNTIME_DIR=/run/user/$(id -u); PATH=$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH; herdr'
 
-# run <remote-command> — prints the output, returns the ssh exit code; tries the direct channel, then tailcat
+# run <remote-command> — prints the output, returns the ssh exit code; tries tailcat, then Tailscale SSH
 run() {
   local out rc addr tc
-  out=$(timeout 30 ssh -o BatchMode=yes -o ConnectTimeout=5 "$user@$host" "$1" 2>&1); rc=$?
-  if [ $rc -ne 255 ] && [ $rc -ne 124 ] && ! grep -q 'login.tailscale.com' <<<"$out"; then
-    printf '%s' "$out"; return $rc
-  fi
   addr=$(sed -n "s/^$host=//p" "$HOME/.config/herdr-hosts.conf" 2>/dev/null | head -1)
   tc="$HOME/.local/bin/tailcat"
-  if [ -z "$addr" ] || [ ! -x "$tc" ]; then printf '%s' "$out"; return $rc; fi
-  timeout 60 ssh -o BatchMode=yes -o ConnectTimeout=10 \
-    -o StrictHostKeyChecking=accept-new \
-    -o UserKnownHostsFile="$HOME/.config/tailcat/known_hosts" \
-    -o ProxyCommand="$tc $addr 22" \
-    "$user@$host-tc" "$1" 2>&1
+  if [ -n "$addr" ] && [ -x "$tc" ]; then
+    out=$(timeout 60 ssh -o BatchMode=yes -o ConnectTimeout=10 \
+      -o StrictHostKeyChecking=accept-new \
+      -o UserKnownHostsFile="$HOME/.config/tailcat/known_hosts" \
+      -o ProxyCommand="$tc $addr 22" \
+      "$user@$host-tc" "$1" 2>&1); rc=$?
+    if [ $rc -ne 255 ] && [ $rc -ne 124 ]; then printf '%s' "$out"; return $rc; fi
+  fi
+  out=$(timeout 30 ssh -o BatchMode=yes -o ConnectTimeout=5 "$user@$host" "$1" 2>&1); rc=$?
+  printf '%s' "$out"; return $rc
 }
 
 ws=$(run "$P workspace list"); rc=$?
@@ -60,8 +60,18 @@ fi
 
 # label → workspace_id + busy check; for an explicit pane_id take its workspace by the prefix
 if [ -n "$label" ]; then
-  wsid=$(jq -r --arg l "$label" '.result.workspaces[] | select(.label==$l or (.label|startswith($l+"-"))) | select(.agent_status=="idle") | .workspace_id' <<<"$ws" | head -1)
-  if [ -z "$wsid" ]; then
+  wsid=$(jq -r --arg l "$label" '
+    [.result.workspaces[]
+      | select(.label==$l or (.label|startswith($l+"-")))
+      | select(.agent_status != "working")
+      | . + {rank: (
+          if .agent_status == "idle" then 0
+          elif .agent_status == "done" then 1
+          elif .agent_status == "blocked" then 2
+          else 3 end)}]
+    | sort_by(.rank, .number)
+    | .[0].workspace_id // empty' <<<"$ws")
+  if [ -z "$wsid" ] || [ "$wsid" = "null" ]; then
     any=$(jq -r --arg l "$label" '.result.workspaces[] | select(.label==$l or (.label|startswith($l+"-"))) | "\(.label)=\(.agent_status)"' <<<"$ws" | tr '\n' ' ')
     [ -n "$any" ] && { printf 'busy\t%s: %s\n' "$host" "$any" >&2; exit 6; }
     printf 'no-pane\t%s: no space with label %s. Available: %s\n' "$host" "$label" \

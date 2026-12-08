@@ -51,28 +51,28 @@ t_off_silent() {
   check "silent when on-demand is off" test -z "$out"
 }
 
-# --- 2. 5h >= 95% and on-demand is on: stop -----------------------------------
+# --- 2. 5h = 100% and on-demand is on: stop ----------------------------------
 t_session_over() {
-  claude_json true 96 20
+  claude_json true 100 20
   local out; out="$(fire)"
   check "warning issued"       test -n "$out"
-  check "percentage shown"               grep -q '96' <<<"$out"
+  check "percentage shown"               grep -q '100' <<<"$out"
   check "paid usage is mentioned"  grep -qi 'on-demand\|credit' <<<"$out"
   check "stop is mentioned"        grep -qi 'stop\|not continue' <<<"$out"
 }
 
-# --- 3. exactly 95% is already the threshold -----------------------------------
+# --- 3. 99% is still fine, the threshold is 100% ------------------------------
 t_session_exactly_threshold() {
-  claude_json true 95 20
+  claude_json true 99 20
   local out; out="$(fire)"
-  check "95% triggers" test -n "$out"
+  check "99% stays silent" test -z "$out"
 }
 
 # --- 4. margin on both limits: stay silent ------------------------------------
 t_below_thresholds() {
-  claude_json true 94 97
+  claude_json true 99 97
   local out; out="$(fire)"
-  check "94% and 97% are not a reason yet" test -z "$out"
+  check "99% and 97% are not a reason yet" test -z "$out"
 }
 
 # --- 5. weekly limit: it also goes to paid credits, higher threshold ----------
@@ -103,10 +103,10 @@ t_broken_json() {
 # the threshold can be passed in that time without notice.
 t_fresh_herdr_cache_wins() {
   claude_json true 10 20 3600
-  herdr_cache 97 20
+  herdr_cache 100 20
   local out; out="$(fire)"
   check "fresh percentage taken from the herdr cache" test -n "$out"
-  check "same value shown"                       grep -q '97' <<<"$out"
+  check "same value shown"                       grep -q '100' <<<"$out"
 }
 
 # --- 9. and a stale cache does not raise a false alarm ------------------------
@@ -120,7 +120,7 @@ t_stale_herdr_cache_ignored() {
 
 # --- 10. does not spam on every prompt ----------------------------------------
 t_no_spam() {
-  claude_json true 96 20
+  claude_json true 100 20
   fire >/dev/null
   local out; out="$(fire)"
   check "silent the second time in a row" test -z "$out"
@@ -128,7 +128,7 @@ t_no_spam() {
 
 # --- 11. but repeats after the quiet window -----------------------------------
 t_repeat_after_window() {
-  claude_json true 96 20
+  claude_json true 100 20
   fire >/dev/null
   touch -d '30 minutes ago' "$LIMIT_STATE_DIR"/ondemand-warned-* 2>/dev/null
   local out; out="$(fire)"
@@ -137,7 +137,7 @@ t_repeat_after_window() {
 
 # --- 12. sessions are counted independently -----------------------------------
 t_per_session() {
-  claude_json true 96 20
+  claude_json true 100 20
   fire sess-1 >/dev/null
   local out; out="$(fire sess-2)"
   check "second session is warned too" test -n "$out"
@@ -145,7 +145,7 @@ t_per_session() {
 
 run_test "on-demand off: silent"          t_off_silent
 run_test "5h over the threshold: stop"                 t_session_over
-run_test "exactly 95% is already the threshold"                t_session_exactly_threshold
+run_test "99% is not the threshold yet"                        t_session_exactly_threshold
 run_test "margin left: silent"                  t_below_thresholds
 run_test "weekly limit over the threshold"           t_week_over
 run_test "no data: silent"                  t_no_data

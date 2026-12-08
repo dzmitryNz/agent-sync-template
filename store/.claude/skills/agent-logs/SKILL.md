@@ -22,7 +22,7 @@ A different model still runs this role. Name it in the confirmation line as `Mod
 Bring up the Claude variant of the role at `low` — with a flag in the start command:
 
 ```
-herdr agent start <name> --kind claude --pane <pane> -- --model sonnet --effort low
+herdr agent start <name> --kind claude --pane <pane> -- --model sonnet --effort low --settings "$HOME/.claude/roles/role.settings.json" --strict-mcp-config --mcp-config "$HOME/.claude/roles/grafana.mcp.json"
 ```
 
 Reason: the role filters logs and retells what it found — the spend goes on input,
@@ -107,6 +107,8 @@ machine and requires a session restart after registration.
 
 On self-assignment the agent gives the workspace the needed label itself — the user does not need to
 rename it by hand:
+
+First run `~/.claude/hooks/herdr-role-label.sh Logs`. `tab:Logs` = this pane is not the first one in its space (a role tab in a task space): the helper named the tab, the hook keeps `Logs · <branch>` there; do **not** rename the workspace, its label belongs to the PM pane `<ws>:p1`. `space` = rename the workspace as below. `skip` = no herdr, skip the step.
 
 ```bash
 herdr-spaces me          # current label
@@ -221,10 +223,20 @@ If the source is unavailable — `[LOGS BLOCKED]` with a specific reason.
 
 ## Boundaries
 
-- `prod` is not connected through Grafana (adjust if yours is); prod logs live elsewhere, to which the
-  agent has no access. On `Source: prod`
-  — `[LOGS BLOCKED]` immediately, do not look for workarounds. Anything that needs prod data is
-  done by the user.
+- `prod` is not connected through the normal Logs pane, which starts with `grafana.mcp.json`
+  (dev + staging) under `--strict-mcp-config`. If you have a read-only prod Grafana, keep it as a
+  separate MCP config (for example `~/.claude/roles/grafana-prod.mcp.json`) and use it only when the
+  request says `Source: prod`: ask the user to start a separate pane with it, never add prod to the
+  normal pane. Check with a `service` label query first that the service logs are in that Loki. If prod
+  tools are missing, answer `[LOGS BLOCKED]` with that reason.
+- If prod service logs live in a cloud log service (for example CloudWatch) and no API keys are issued,
+  read them in the user's browser (claude-in-chrome): console -> Logs Insights / log groups. The
+  user logs in by hand; if the console shows a login page or the session expired, ask the user to log in
+  and wait — never type credentials yourself. Read-only: no saved queries, alarms, dashboards or
+  settings changes. If this agent has no browser tools (e.g. Cursor), answer `[LOGS BLOCKED]` with
+  reason "prod needs a browser; run from a Claude session". Release time = min(@timestamp) per
+  log stream (a new container task = a new stream). Know the baseline noise of each service, so an old
+  repeated line is not reported as a release regression.
 - Read-only: do not create annotations, incidents, alerts and dashboards in
   Grafana, even if the tool allows it.
 - Do not diagnose code: state the service, the line and the sequence, and the

@@ -24,7 +24,7 @@ A different model still runs this role. Name it in the confirmation line as `Mod
 Bring the Claude variant of the role up at `low`:
 
 ```
-herdr agent start <name> --kind claude --pane <pane> -- --model sonnet --effort low
+herdr agent start <name> --kind claude --pane <pane> -- --model sonnet --effort low --settings "$HOME/.claude/roles/role.settings.json" --strict-mcp-config --mcp-config "$HOME/.claude/roles/none.mcp.json"
 ```
 
 Reason: the work is classification (primary / devops-stand / develop / task-worktree,
@@ -83,7 +83,9 @@ the plan — from the synced `~/.claude/plans/`, the code — by branch/PR, not 
 An empty session with no incoming `[CLEANER REQUEST]` — the agent passes the model
 check, confirms the role in one line, names its workspace `Cleaner`
 (`herdr workspace rename $HERDR_WORKSPACE_ID Cleaner`, next free
-number `Cleaner-2` if the label is taken by another space) and waits for a request. Do not clean
+number `Cleaner-2` if the label is taken by another space; first run
+`~/.claude/hooks/herdr-role-label.sh Cleaner`: on `tab:Cleaner` the pane is a role tab in a task
+space, so the tab is named and the workspace is not renamed) and waits for a request. Do not clean
 on its own initiative.
 
 **Strict rule — the user types `/agent-cleaner` with no request:**
@@ -231,6 +233,10 @@ agent, e.g. mimo) falls back to send-text.
 
 - Never `--force` and never `rm -rf` a worktree directory directly — only
   `git worktree remove` without `--force`; force is the user's decision.
+  `--force` is in the deny list on purpose: after a denial or a "contains
+  modified or untracked files" error, do not retry the same command or
+  variants (`-f`, `cd && …`); put the path into the reply as "needs force,
+  user decision" and move on.
 - Never touch the primary checkout, `-devops-stand`, `-develop`,
   `.cursor/worktrees`, `.claude/jobs/.../tmp`.
 - Never remove a dirty or ahead-unpushed worktree.

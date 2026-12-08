@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A worktree for a task with one command: fetch, path .worktrees/<short>-<task>, branch, dependencies.
 # The last stdout line is the worktree path.
-# Usage: wt-new <repo> <task> [--branch <name>] [--base <branch>] [--at <sha|ref>] [--env]
+# Usage: wt-new <repo> <task> [--branch <name>] [--base <branch>] [--at <sha|ref>] [--env] [--dir <subdir>]
+#   --dir     put the worktree in <project root>/<subdir>/<repo> instead of .worktrees/<short>-<task>
 #   --branch  exists locally or on origin — it is used; otherwise a new one from origin/<base>
 #             without --branch and --at — detached at origin/<base> (baseline, test runs)
 #   --at      detached worktree at a commit/ref (after fetch). Incompatible with --branch
@@ -12,17 +13,18 @@ here="$(dirname "$(readlink -f "$0")")"
 . "$here/lib/project-env.sh" || exit 1
 root="${PROJECT_ROOT%/}"
 short_names_file="${WT_SHORT_NAMES_FILE:-$here/wt-short-names.conf}"
-usage() { echo "usage: wt-new <repo> <task> [--branch <name>] [--base <default branch>] [--at <sha|ref>] [--env]" >&2; exit 2; }
+usage() { echo "usage: wt-new <repo> <task> [--branch <name>] [--base <default branch>] [--at <sha|ref>] [--env] [--dir <subdir>]" >&2; exit 2; }
 
 [ $# -ge 2 ] || usage
 repo_arg="$1" task="$2"; shift 2
-branch="" base="$PROJECT_BASE_BRANCH" at_ref="" copy_env=0
+branch="" base="$PROJECT_BASE_BRANCH" at_ref="" copy_env=0 sub=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --branch) [ $# -ge 2 ] || usage; branch="$2"; shift 2 ;;
     --base)   [ $# -ge 2 ] || usage; base="$2"; shift 2 ;;
     --at)     [ $# -ge 2 ] || usage; at_ref="$2"; shift 2 ;;
     --env)    copy_env=1; shift ;;
+    --dir)    [ $# -ge 2 ] || usage; sub="$2"; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -44,7 +46,7 @@ if [ -f "$short_names_file" ]; then
   short="$(sed -E -n "s/^[[:space:]]*$(printf %s "$name" | sed 's/[][\.*^$/]/\\&/g')[[:space:]]*=[[:space:]]*([^[:space:]#]+).*/\\1/p" "$short_names_file" | head -1)"
 fi
 short="${short:-$name}"
-wt="$root/.worktrees/$short-$task"
+if [ -n "$sub" ]; then wt="$root/$sub/$name"; else wt="$root/.worktrees/$short-$task"; fi
 
 fetch_for_at() {
   case "$at_ref" in
@@ -106,7 +108,7 @@ if [ -n "$at_ref" ]; then
 else
   git -C "$repo" fetch -q origin
 fi
-mkdir -p "$root/.worktrees"
+mkdir -p "$(dirname "$wt")"
 if [ -n "$at_ref" ]; then
   git -C "$repo" worktree add -q --detach "$wt" "$at_ref"
 elif [ -z "$branch" ]; then

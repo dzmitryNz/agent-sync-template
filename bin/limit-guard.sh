@@ -35,18 +35,26 @@ battery_pct="$(battery_low)" || battery_pct=''
 [ -f "$LIMITS_FILE" ] || [ -n "$battery_pct" ] || exit 0
 
 session_pct=''; week_pct=''; session_reset=''; week_reset=''; fetched_at=''
+session_reset_ts=''; week_reset_ts=''
 [ -f "$LIMITS_FILE" ] && while IFS='=' read -r key value; do
   case "$key" in
-    SHARED_SESSION_PCT)   session_pct="$value" ;;
-    SHARED_WEEK_PCT)      week_pct="$value" ;;
-    SHARED_SESSION_RESET) session_reset="$value" ;;
-    SHARED_WEEK_RESET)    week_reset="$value" ;;
-    SHARED_FETCHED_AT)    fetched_at="$value" ;;
+    SHARED_SESSION_PCT)      session_pct="$value" ;;
+    SHARED_WEEK_PCT)         week_pct="$value" ;;
+    SHARED_SESSION_RESET)    session_reset="$value" ;;
+    SHARED_WEEK_RESET)       week_reset="$value" ;;
+    SHARED_SESSION_RESET_TS) session_reset_ts="$value" ;;
+    SHARED_WEEK_RESET_TS)    week_reset_ts="$value" ;;
+    SHARED_FETCHED_AT)       fetched_at="$value" ;;
   esac
 done < "$LIMITS_FILE"
 
 # Integers only: garbage in the cache must neither break the hook nor raise an alarm
 is_num() { case "$1" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
+
+# The reset has passed but the cache is not refreshed yet: its percentages belong to the previous window
+now="$(date +%s)"
+is_num "$session_reset_ts" && [ "$now" -ge "$session_reset_ts" ] && session_pct=''
+is_num "$week_reset_ts" && [ "$now" -ge "$week_reset_ts" ] && week_pct=''
 
 reason=''
 if is_num "$session_pct" && [ "$session_pct" -ge "$THRESHOLD" ]; then

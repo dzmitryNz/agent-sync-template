@@ -289,6 +289,9 @@ Other knobs (environment, not the env file):
 |---|---|---|
 | `GEO_ALLOWED` | empty (off) | `geo-guard.sh` country list; empty means the hook does nothing |
 | `GEO_IP_TTL` | `60` (`0` = every prompt) | how often the external IP is fetched |
+| `GEO_GRACE` | `600` | seconds a cached trusted IP may cover a total outage of the IP services |
+| `HERDR_NOTIFY_REMOTE` | empty | ssh target that sends herdr notifications when this host has no direct channel |
+| `HERDR_CONTEXT_LIMIT_CLAUDE` / `_CURSOR` / `_DEFAULT` | per agent | context window size used for the `context%` column |
 | `GEO_IPS_FILE` | `~/.agent-sync/geo-allowed-ips` | IPs that skip the country lookup |
 | `HERDR_NOTIFY_ENV` | `~/.config/herdr-notify.env` | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` |
 | `HERDR_NOTIFY_BLOCKED_SEC` | `600` | wait before one Telegram message |
@@ -300,7 +303,7 @@ Other knobs (environment, not the env file):
 | `SIDEBAR_WARN_PCT` | `80` | `!` sidebar mark |
 | `BATTERY_WARN_PCT` | `20` | low-battery warning |
 | `LIMIT_QUIET_MINUTES` | `20` | limit-guard repeat pause |
-| `ONDEMAND_SESSION_PCT` | `95` | ondemand-guard session hint |
+| `ONDEMAND_SESSION_PCT` | `100` | ondemand-guard session hint |
 | `ONDEMAND_WEEK_PCT` | `98` | ondemand-guard week hint |
 | `ONDEMAND_QUIET_MINUTES` | `20` | ondemand-guard repeat pause |
 | `KEEP_AWAKE_TTL_MINUTES` | `180` | sleep-inhibit while the agent works on battery |
@@ -350,10 +353,10 @@ bin/check.sh                            agent-sync-check: did sync come up after
 | `project-develop [--dry-run] [repo...]` | fast-forward primary checkouts onto `origin/$PROJECT_BASE_BRANCH` |
 | `pr-diff <repo> <n> [file...]` | PR diff in parts |
 | `history-sync` | rsync transcripts; quiet when `SYNC_SERVER` is empty |
-| `agent-sessions list [text] [--on DATE] [--since D --until D] [--host H] [--agent A] [--page N] [--all]` | `--agent`: claude, cursor, opencode, mimo |
-| `agent-sessions resume <id\|n> [--print]` | native resume per agent |
+| `agent-sessions list [text] [--on DATE] [--since D --until D] [--host H] [--agent A] [--page N] [--all]` | `--agent`: claude, cursor, opencode, mimo, grok, codex |
+| `agent-sessions resume <id\|n> [--print]` | native resume per agent (`claude --resume`, `cursor-agent --resume`, `opencode --session`, `mimo --session`, `grok --resume`, `codex resume`) |
 | `agent-sessions brief <id>` | digest via a shape-based normalizer (jsonl or sqlite) |
-| `agent-sessions pickup <id\|n> [--agent claude\|cursor\|opencode\|mimo] [--print]` | new session with a digest; `--agent` is where to launch |
+| `agent-sessions pickup <id\|n> [--agent claude\|cursor\|opencode\|mimo\|grok\|codex] [--print]` | new session with a digest; `--agent` is where to launch |
 | `registry-backfill.sh` | Claude jsonl + OpenCode/Mimo SQLite into the session registry (`transcript: sqlite:<db>`; DBs stay local) |
 | `session-transcript-normalize.sh` | used by `brief`/`pickup`: record shape → user prompts / edits / shell commands |
 | `register-me [--id <session-id>] "what I am working on"` | record a session started before the hook existed |

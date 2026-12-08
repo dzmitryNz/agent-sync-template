@@ -281,6 +281,9 @@ project-develop
 |---|---|---|
 | `GEO_ALLOWED` | пусто (выключено) | список стран `geo-guard.sh`; пусто — хук ничего не делает |
 | `GEO_IP_TTL` | `60` (`0` — на каждом промпте) | как часто узнавать внешний IP |
+| `GEO_GRACE` | `600` | сколько секунд кэш доверенного IP покрывает полный сбой сервисов IP |
+| `HERDR_NOTIFY_REMOTE` | пусто | ssh-цель для уведомлений herdr, если на этом хосте нет прямого канала |
+| `HERDR_CONTEXT_LIMIT_CLAUDE` / `_CURSOR` / `_DEFAULT` | по агенту | размер окна контекста для колонки `context%` |
 | `GEO_IPS_FILE` | `~/.agent-sync/geo-allowed-ips` | IP без запроса страны |
 | `HERDR_NOTIFY_ENV` | `~/.config/herdr-notify.env` | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` |
 | `HERDR_NOTIFY_BLOCKED_SEC` | `600` | пауза до одного сообщения в Telegram |
@@ -292,7 +295,7 @@ project-develop
 | `SIDEBAR_WARN_PCT` | `80` | метка `!` в сайдбаре |
 | `BATTERY_WARN_PCT` | `20` | предупреждение о низком заряде |
 | `LIMIT_QUIET_MINUTES` | `20` | пауза между предупреждениями limit-guard |
-| `ONDEMAND_SESSION_PCT` | `95` | подсказка ondemand-guard по сессии |
+| `ONDEMAND_SESSION_PCT` | `100` | подсказка ondemand-guard по сессии |
 | `ONDEMAND_WEEK_PCT` | `98` | подсказка ondemand-guard по неделе |
 | `ONDEMAND_QUIET_MINUTES` | `20` | пауза ondemand-guard |
 | `KEEP_AWAKE_TTL_MINUTES` | `180` | запрет сна, пока агент работает от батареи |
@@ -342,10 +345,10 @@ bin/check.sh                            agent-sync-check: поднялся ли 
 | `project-develop [--dry-run] [repo...]` | fast-forward основных чекаутов на `origin/$PROJECT_BASE_BRANCH` |
 | `pr-diff <repo> <n> [файл...]` | diff PR по частям |
 | `history-sync` | rsync транскриптов; молчит, если `SYNC_SERVER` пуст |
-| `agent-sessions list [текст] [--on ДАТА] [--since D --until D] [--host H] [--agent A] [--page N] [--all]` | `--agent`: claude, cursor, opencode, mimo |
+| `agent-sessions list [текст] [--on ДАТА] [--since D --until D] [--host H] [--agent A] [--page N] [--all]` | `--agent`: claude, cursor, opencode, mimo, grok, codex |
 | `agent-sessions resume <id\|n> [--print]` | нативный resume у каждого агента |
 | `agent-sessions brief <id>` | выжимка через нормализатор по форме записи (jsonl или sqlite) |
-| `agent-sessions pickup <id\|n> [--agent claude\|cursor\|opencode\|mimo] [--print]` | новая сессия с выжимкой; `--agent` — куда открыть |
+| `agent-sessions pickup <id\|n> [--agent claude\|cursor\|opencode\|mimo\|grok\|codex] [--print]` | новая сессия с выжимкой; `--agent` — куда открыть |
 | `registry-backfill.sh` | Claude jsonl + OpenCode/Mimo SQLite в реестр сессий (`transcript: sqlite:<db>`; сами БД локальные) |
 | `session-transcript-normalize.sh` | для `brief`/`pickup`: форма записи → промпты / правки / shell |
 | `register-me [--id <session-id>] "над чем работаю"` | записать сессию, стартовавшую до хука |

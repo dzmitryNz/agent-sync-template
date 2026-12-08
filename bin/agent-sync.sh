@@ -203,6 +203,7 @@ set_adopt_mode() {
 # check.sh is exposed only with a prefix: "check" in PATH is too generic a name.
 CLI_COMMANDS='
 agent-sessions.sh :: agent-sessions agent-sessions.sh
+agent-session-ctx :: agent-session-ctx
 agent-sync.sh     :: agent-sync agent-sync.sh
 register-me.sh    :: register-me register-me.sh
 tools-check.sh    :: tools-check tools-check.sh
@@ -276,18 +277,28 @@ commit_local() {
 # several failures in a row we call the desktop notification, if the machine
 # has one at all. A server that is switched off does not count: it is not a breakage.
 FAILS="${XDG_CACHE_HOME:-$HOME/.cache}/agent-sync/sync-fails"
+# For agents (bin/sync-stuck-guard.sh, if present): since when sync is stuck and on which files.
+STUCK="${XDG_CACHE_HOME:-$HOME/.cache}/agent-sync/sync-stuck"
 FAILS_BEFORE_NOTIFY=3
 
+# note_sync_failure <reason> [file...]
 note_sync_failure() {
-  local n=0
+  local reason="$1"; shift
+  local n=0 since f
   [ -f "$FAILS" ] && n="$(cat "$FAILS" 2>/dev/null)"
   n=$((n + 1))
   mkdir -p "$(dirname "$FAILS")"
   printf '%s\n' "$n" > "$FAILS"
+
+  since="$(sed -n 's/^since=//p' "$STUCK" 2>/dev/null | head -1)"
+  [ -n "$since" ] || since="$(date +%s)"
+  { printf 'since=%s\nreason=%s\n' "$since" "$reason"
+    for f in "$@"; do printf 'file=%s\n' "$f"; done; } > "$STUCK"
+
   [ "$n" -ge "$FAILS_BEFORE_NOTIFY" ] || return 0
   local logs="journalctl --user -u agent-sync"
   [ "$AGENT_SYNC_OS" = darwin ] && logs="~/Library/Logs/agent-sync"
-  agent_sync_notify "agent-sync is stuck" "$n failures in a row: $1 ($SYNC_HOME, $logs)"
+  agent_sync_notify "agent-sync is stuck" "$n failures in a row: $reason ($SYNC_HOME, $logs)"
 }
 
 # /model on any machine rewrites "model" in settings.json, so neighbor commits
@@ -309,23 +320,111 @@ resolve_settings_model_conflict() {
   git_ add "$path"
 }
 
-# Resolves the conflict only when settings.json is the only unmerged file.
-try_resolve_settings_rebase() {
-  local unmerged
+# Journals (plans, do-later) are appended on different machines: keep both sides.
+resolve_union() {
+  local p="$1" base ours theirs
+  base="$(mktemp)"; ours="$(mktemp)"; theirs="$(mktemp)"
+  git_ show :1:"$p" > "$base" 2>/dev/null || : > "$base"
+  if ! git_ show :2:"$p" > "$ours" 2>/dev/null || ! git_ show :3:"$p" > "$theirs" 2>/dev/null; then
+    rm -f "$base" "$ours" "$theirs"; return 1
+  fi
+  git merge-file -q --union "$ours" "$base" "$theirs"
+  cp "$ours" "$SYNC_HOME/$p"
+  rm -f "$base" "$ours" "$theirs"
+  git_ add -- "$p"
+}
+
+# resolve_take <path> <stage>: in a rebase :2 is the server, :3 is the local commit.
+# No such stage (file deleted on that side): delete it.
+resolve_take() {
+  local p="$1" stage="$2" tmp
+  tmp="$(mktemp)"
+  if git_ show ":$stage:$p" > "$tmp" 2>/dev/null; then
+    mkdir -p "$(dirname "$SYNC_HOME/$p")"
+    cp "$tmp" "$SYNC_HOME/$p"
+    git_ add -- "$p"
+  else
+    git_ rm -q -f -- "$p" >/dev/null 2>&1
+  fi
+  rm -f "$tmp"
+}
+
+# Generated caches: every host builds its own copy, git only ignores them (.gitignore).
+CACHE_PATHS=(store/.cursor/plugins/cache store/.cursor/plugins/marketplaces store/.claude/skills/synced)
+
+# Before the rebase: stop tracking caches the server already ignores. Otherwise
+# replaying the server's deletion removes them from this disk or conflicts with local edits.
+untrack_caches_ignored_upstream() {
+  local ign p changed=0
+  ign="$(git_ show FETCH_HEAD:.gitignore 2>/dev/null)" || return 0
+  for p in "${CACHE_PATHS[@]}"; do
+    grep -qxF "$p/" <<<"$ign" || continue
+    [ -n "$(git_ ls-files -- "$p" | head -1)" ] || continue
+    git_ rm -r -q --cached -- "$p" && changed=1
+  done
+  [ "$changed" = 0 ] || git_ commit -q -m "untrack generated caches ($(hostname -s))"
+  return 0
+}
+
+# Cache conflict: deleted on the server: untrack, keep the local file; else take the server copy.
+resolve_cache() {
+  if git_ cat-file -e ":2:$1" 2>/dev/null; then resolve_take "$1" 2
+  else git_ rm -q --cached -- "$1" >/dev/null 2>&1; fi
+}
+
+# How to merge a conflict by path; empty means by hand (memory, skills, AGENTS.md:
+# a wrong auto-merge there is worse than a stop).
+conflict_policy() {
+  case "$1" in
+    store/.cursor/plugins/cache/*|store/.cursor/plugins/marketplaces/*|store/.claude/skills/synced/*) echo cache ;;
+    store/.claude/settings.json) echo settings ;;
+    store/.claude/plans/*.md|store/.claude/do-later.md) echo union ;;
+    "sessions/$(hostname -s)/"*) echo local ;;
+    sessions/*) echo upstream ;;
+  esac
+}
+
+try_resolve_known_conflicts() {
+  local unmerged f
   unmerged="$(git_ diff --name-only --diff-filter=U 2>/dev/null || true)"
-  [ "$unmerged" = "store/.claude/settings.json" ] || return 1
-  resolve_settings_model_conflict
+  [ -n "$unmerged" ] || return 1
+  while IFS= read -r f; do
+    [ -z "$f" ] || [ -n "$(conflict_policy "$f")" ] || return 1
+  done <<< "$unmerged"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    case "$(conflict_policy "$f")" in
+      settings) resolve_settings_model_conflict || return 1 ;;
+      union) resolve_union "$f" || return 1 ;;
+      local) resolve_take "$f" 3 ;;
+      upstream) resolve_take "$f" 2 ;;
+      cache) resolve_cache "$f" ;;
+    esac
+  done <<< "$unmerged"
 }
 
 rebase_in_progress() {
   [ -d "$SYNC_HOME/.git/rebase-merge" ] || [ -d "$SYNC_HOME/.git/rebase-apply" ]
 }
 
+# A crashed abort can leave rebase-merge with only autostash (no head-name).
+# git rebase --abort/--continue then both fail, and every sync stays stuck.
+clear_stale_rebase() {
+  local d
+  for d in "$SYNC_HOME/.git/rebase-merge" "$SYNC_HOME/.git/rebase-apply"; do
+    [ -d "$d" ] || continue
+    if [ ! -f "$d/head-name" ]; then
+      rm -rf "$d"
+    fi
+  done
+}
+
 finish_rebase_or_abort() {
+  clear_stale_rebase
   if ! git_ rebase -q --autostash FETCH_HEAD 2>/dev/null; then
     while rebase_in_progress; do
       if git_ diff --name-only --diff-filter=U 2>/dev/null | grep -q .; then
-        try_resolve_settings_rebase || break
+        try_resolve_known_conflicts || break
       elif GIT_EDITOR=true git_ rebase --continue 2>/dev/null; then
         :
       else
@@ -333,9 +432,13 @@ finish_rebase_or_abort() {
       fi
     done
     if rebase_in_progress; then
+      local conflicts
+      conflicts="$(git_ diff --name-only --diff-filter=U 2>/dev/null || true)"
       git_ rebase --abort 2>/dev/null
+      clear_stale_rebase
       warn "could not merge the changes automatically: resolve the conflict in $SYNC_HOME"
-      note_sync_failure "resolve the merge conflict"
+      # shellcheck disable=SC2086
+      note_sync_failure "merge conflict" $conflicts
       return 1
     fi
   fi
@@ -360,6 +463,7 @@ fetch_rebase() {
     return 1
   fi
   git_ rev-parse HEAD >/dev/null 2>&1 || { git_ reset -q --hard FETCH_HEAD; return 0; }
+  untrack_caches_ignored_upstream
   finish_rebase_or_abort || return 1
   return 0
 }
@@ -379,7 +483,7 @@ do_push() {
   link_all
   git_ remote get-url origin >/dev/null 2>&1 || return 0
   if git_ push -q origin "HEAD:$BRANCH" 2>/dev/null; then
-    rm -f "$FAILS"
+    rm -f "$FAILS" "$STUCK"
   else
     warn "could not push to the server, will try next time"
     note_sync_failure "the server rejects the push"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# UserPromptSubmit hook: prints a hint when the subscription limit is almost used up
+# UserPromptSubmit hook: prints a hint when the subscription limit is used up (5h: 100%, week: 98%)
 # and on-demand is enabled, so the next request would be paid with credits.
 # It prints a hint, does not stop the turn.
 # This is not "save your progress in time" (limit-guard.sh does that).
@@ -17,7 +17,7 @@ set -u
 STATE_DIR="${LIMIT_STATE_DIR:-${XDG_RUNTIME_DIR:-/tmp}/claude-herdr-meta}"
 HERDR_LIMITS="$STATE_DIR/usage-limits"
 CLAUDE_JSON="${CLAUDE_CONFIG_FILE:-$HOME/.claude.json}"
-SESSION_THRESHOLD="${ONDEMAND_SESSION_PCT:-95}"
+SESSION_THRESHOLD="${ONDEMAND_SESSION_PCT:-100}"
 WEEK_THRESHOLD="${ONDEMAND_WEEK_PCT:-98}"
 QUIET_MIN="${ONDEMAND_QUIET_MINUTES:-20}"
 

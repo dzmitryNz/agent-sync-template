@@ -80,7 +80,7 @@ def human_turns(path):
     return out
 
 
-def history_corrections(project_prefix, seen_session_ids):
+def history_corrections(project_prefix, seen_session_ids, since=None):
     """Corrections from ~/.claude/history.jsonl, the shared message history of ALL projects.
 
     Unlike session transcripts (PROJ), this file is not cut into 100+ MB chunks:
@@ -110,7 +110,9 @@ def history_corrections(project_prefix, seen_session_ids):
         if not (CORRECTION.search(text) and not TASK_MARKER.search(text)):
             continue
         ts = o.get('timestamp')
-        ts = ts and __import__('datetime').datetime.fromtimestamp(ts / 1000).strftime('%Y-%m-%dT%H:%M') or ''
+        ts = ts and __import__('datetime').datetime.fromtimestamp(ts / 1000).strftime(STAMP_FMT) or ''
+        if since and ts < since:
+            continue
         out.append((ts, sid[:8] or '?', text, ('history.jsonl', pathlib.Path(project).name)))
     return out
 
@@ -300,7 +302,7 @@ def main():
         # PROJ holds the transcripts of this project only (the project directory in ~/.claude/projects),
         # so we filter history.jsonl by the same root, to avoid pulling in messages
         # from the user's personal or third-party projects.
-        hist_corrections = history_corrections(PROJECT_ROOT, seen_session_ids)
+        hist_corrections = history_corrections(PROJECT_ROOT, seen_session_ids, since)
         corrections.extend(hist_corrections)
     corrections.sort(key=lambda c: c[0])
 
@@ -308,8 +310,7 @@ def main():
     print(f'# window: since the previous retro {since}' if since else
           f'# window: last {len(files)} sessions' + ('' if LAST_RUN.exists() else f': no date of the previous retro ({LAST_RUN})'))
     if not a.no_history:
-        print(f'# + history.jsonl: {len(hist_corrections)} corrections from sessions outside the -n window '
-              f'(source declared in SKILL.md, was not scanned before)')
+        print(f'# + history.jsonl: {len(hist_corrections)} corrections from sessions without a transcript in the window')
     print()
 
     print(f'## User corrections ({len(corrections)})\n')

@@ -3,6 +3,7 @@ Description=Scheduled sync of agent configs
 
 [Service]
 Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 TimeoutStartSec=180
 ExecStart=%h/.agent-sync/bin/agent-sync.sh sync
 Environment=DISPLAY=:0

@@ -10,13 +10,75 @@
 #       if the text has no From: line, From: <hostname>:$HERDR_PANE_ID is added
 #       in zsh/bash do not wrap long text in "..." if it contains the " character — use --file or a heredoc
 #
-# Columns: host  status  label  pane  agent
+# Columns: host  status  label  pane  agent  context%
+# context% comes from pane.tokens.context_pct (written by herdr-pane-meta on Stop).
+# Fallback: pane read (N tokens / N.Nk tokens) / window limit (HERDR_CONTEXT_LIMIT_<AGENT>).
 set -u
 for _compat in "$(dirname "$(readlink -f "$0")")/../../../bin/lib/compat.sh" "${SYNC_HOME:-$HOME/.agent-sync}/bin/lib/compat.sh"; do [ -f "$_compat" ] && { . "$_compat" || exit 1; break; }; done
 
 HOOKS=${HERDR_HOOKS:-$HOME/.claude/hooks}
 P='[ -d /run/user/$(id -u) ] && export XDG_RUNTIME_DIR=/run/user/$(id -u); PATH=$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH; herdr'
 me=$(hostname)
+
+HERDR_CONTEXT_LIMIT_CLAUDE="${HERDR_CONTEXT_LIMIT_CLAUDE:-200000}"
+HERDR_CONTEXT_LIMIT_CURSOR="${HERDR_CONTEXT_LIMIT_CURSOR:-1000000}"
+HERDR_CONTEXT_LIMIT_DEFAULT="${HERDR_CONTEXT_LIMIT_DEFAULT:-$HERDR_CONTEXT_LIMIT_CLAUDE}"
+
+context_limit_for_agent() {
+  case "${1:-}" in
+    claude|Claude) printf '%s' "$HERDR_CONTEXT_LIMIT_CLAUDE" ;;
+    cursor|Cursor) printf '%s' "$HERDR_CONTEXT_LIMIT_CURSOR" ;;
+    *)             printf '%s' "$HERDR_CONTEXT_LIMIT_DEFAULT" ;;
+  esac
+}
+
+# Max token count parsed from pane transcript (footer "76879 tokens", Cursor "18.85k tokens").
+tokens_max_from_read_text() {
+  local text=$1 line max=0 cur ipart fpart flen
+  while IFS= read -r line || [ -n "$line" ]; do
+    cur=0
+    if [[ "$line" =~ ([0-9]{1,9})[[:space:]]+tokens ]]; then
+      cur="${BASH_REMATCH[1]}"
+    elif [[ "$line" =~ ([0-9]+)\.([0-9]+)k[[:space:]]+tokens ]]; then
+      ipart="${BASH_REMATCH[1]}"
+      fpart="${BASH_REMATCH[2]}"
+      flen=${#fpart}
+      # 10#: otherwise an fpart with a leading zero (19.08k -> 08) is read by bash as octal
+      cur=$(( ipart * 1000 + 10#$fpart * 1000 / (10 ** flen) ))
+    elif [[ "$line" =~ ([0-9]+)k[[:space:]]+tokens ]]; then
+      cur=$(( BASH_REMATCH[1] * 1000 ))
+    fi
+    [ "$cur" -gt "$max" ] && max=$cur
+  done <<<"$text"
+  [ "$max" -gt 0 ] && printf '%s' "$max"
+}
+
+format_context_pct() {
+  local pct=$1
+  case "$pct" in ''|*[!0-9]*) printf '-'; return ;; esac
+  [ "$pct" -gt 100 ] && pct=100
+  printf '%s%%' "$pct"
+}
+
+# Fallback when the meta token is not written yet (a pane without a Stop).
+# timeout cannot wrap the shell function herdr_json, only the herdr/ssh binary.
+context_pct_from_pane_read() {
+  local host=$1 pane=$2 agent=$3
+  local read_out tokens limit pct
+  [ "$pane" = "-" ] || [ "$pane" = "null" ] && { printf '-'; return; }
+  if [ "$host" = "$me" ]; then
+    [ -d /run/user/$(id -u) ] && export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+    read_out=$(timeout 6 herdr pane read "$pane" --source recent-unwrapped --lines 200 2>/dev/null) || true
+  else
+    read_out=$(herdr_json "$host" pane read "$pane" --source recent-unwrapped --lines 200 2>/dev/null) || true
+  fi
+  tokens=$(tokens_max_from_read_text "$read_out")
+  [ -z "$tokens" ] && { printf '-'; return; }
+  limit=$(context_limit_for_agent "$agent")
+  [ -z "$limit" ] || [ "$limit" -eq 0 ] 2>/dev/null && { printf '-'; return; }
+  pct=$(( tokens * 100 / limit ))
+  format_context_pct "$pct"
+}
 
 usage() {
   sed -n '2,11p' "$0" | tr -d '#'
@@ -45,23 +107,24 @@ remote_run() {
   local user out rc addr tc
   user=$(remote_user "$host")
   user=${user:-$USER}
-  out=$(timeout 30 ssh -o BatchMode=yes -o ConnectTimeout=5 "$user@$host" "$cmd" 2>&1)
-  rc=$?
-  if [ $rc -ne 255 ] && [ $rc -ne 124 ] && ! grep -q 'login.tailscale.com' <<<"$out"; then
-    printf '%s' "$out"
-    return $rc
-  fi
   addr=$(sed -n "s/^$host=//p" "$HOME/.config/herdr-hosts.conf" 2>/dev/null | head -1)
   tc="$HOME/.local/bin/tailcat"
-  if [ -z "$addr" ] || [ ! -x "$tc" ]; then
-    printf '%s' "$out"
-    return $rc
+  if [ -n "$addr" ] && [ -x "$tc" ]; then
+    out=$(timeout 60 ssh -n -o BatchMode=yes -o ConnectTimeout=10 \
+      -o StrictHostKeyChecking=accept-new \
+      -o UserKnownHostsFile="$HOME/.config/tailcat/known_hosts" \
+      -o ProxyCommand="$tc $addr 22" \
+      "$user@$host-tc" "$cmd" 2>&1)
+    rc=$?
+    if [ $rc -ne 255 ] && [ $rc -ne 124 ]; then
+      printf '%s' "$out"
+      return $rc
+    fi
   fi
-  timeout 60 ssh -o BatchMode=yes -o ConnectTimeout=10 \
-    -o StrictHostKeyChecking=accept-new \
-    -o UserKnownHostsFile="$HOME/.config/tailcat/known_hosts" \
-    -o ProxyCommand="$tc $addr 22" \
-    "$user@$host-tc" "$cmd" 2>&1
+  out=$(timeout 30 ssh -n -o BatchMode=yes -o ConnectTimeout=5 "$user@$host" "$cmd" 2>&1)
+  rc=$?
+  printf '%s' "$out"
+  return $rc
 }
 
 herdr_json() {
@@ -76,7 +139,7 @@ herdr_json() {
 }
 
 print_table_header() {
-  printf 'host\tstatus\tlabel\tpane\tagent\n'
+  printf 'host\tstatus\tlabel\tpane\tagent\tcontext%%\n'
 }
 
 print_spaces() {
@@ -85,26 +148,31 @@ print_spaces() {
   if ! jq -e '.result.workspaces' <<<"$ws" >/dev/null 2>&1; then
     err=$(head -c 120 <<<"$ws" | tr '\n' ' ')
     if grep -q 'login.tailscale.com' <<<"$ws"; then
-      printf '%s\tssh-auth\t-\t-\t%s\n' "$host" "$(grep -o 'https://[^ ]*' <<<"$ws" | head -1)"
+      printf '%s\tssh-auth\t-\t-\t%s\t-\n' "$host" "$(grep -o 'https://[^ ]*' <<<"$ws" | head -1)"
     else
-      printf '%s\tunreachable\t-\t-\t%s\n' "$host" "$err"
+      printf '%s\tunreachable\t-\t-\t%s\t-\n' "$host" "$err"
     fi
     return 1
   fi
   panes=$(herdr_json "$host" pane list)
   if ! jq -e '.result.panes' <<<"$panes" >/dev/null 2>&1; then
-    printf '%s\tno-panes\t-\t-\t-\n' "$host"
+    printf '%s\tno-panes\t-\t-\t-\t-\n' "$host"
     return 1
   fi
   while IFS=$'\t' read -r label status wsid; do
-    local row pane agent
-    pane=$(jq -r --arg w "$wsid" '
-      .result.panes[] | select(.workspace_id == $w) | .pane_id' <<<"$panes" | head -1)
-    agent=$(jq -r --arg w "$wsid" '
-      .result.panes[] | select(.workspace_id == $w) | .agent // "-"' <<<"$panes" | head -1)
+    local row pane agent ctx meta_pct
+    # main pane = <ws>:p1 (the space's first pane: PM in a task space), else the first listed
+    IFS=$'\t' read -r pane agent meta_pct < <(jq -r --arg w "$wsid" '
+      [.result.panes[] | select(.workspace_id == $w)]
+      | (map(select(.pane_id == ($w + ":p1")))[0] // .[0]) // {}
+      | [.pane_id // "", .agent // "-", .tokens.context_pct // ""] | @tsv' <<<"$panes")
     [ -z "$pane" ] || [ "$pane" = "null" ] && pane="-"
     [ -z "$agent" ] || [ "$agent" = "null" ] && agent="-"
-    printf '%s\t%s\t%s\t%s\t%s\n' "$host" "$status" "$label" "$pane" "$agent"
+    case "$meta_pct" in
+      ''|*[!0-9]*) ctx=$(context_pct_from_pane_read "$host" "$pane" "$agent") ;;
+      *)           ctx=$(format_context_pct "$meta_pct") ;;
+    esac
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$host" "$status" "$label" "$pane" "$agent" "$ctx"
   done < <(jq -r '.result.workspaces[] | [.label, .agent_status, .workspace_id] | @tsv' <<<"$ws")
 }
 
@@ -152,9 +220,15 @@ resolve_local_pane() {
   local label=$1 ws panes wsid pane st
   ws=$(herdr workspace list)
   wsid=$(jq -r --arg l "$label" '
-    .result.workspaces[] |
-    select(.label == $l or (.label | startswith($l + "-"))) |
-    .workspace_id' <<<"$ws" | head -1)
+    [.result.workspaces[]
+      | select(.label == $l or (.label | startswith($l + "-")))
+      | . + {rank: (
+          if .agent_status == "idle" then 0
+          elif .agent_status == "done" then 1
+          elif .agent_status == "blocked" then 2
+          else 3 end)}]
+    | sort_by(.rank, .number)
+    | .[0].workspace_id // empty' <<<"$ws")
   if [ -z "$wsid" ] || [ "$wsid" = "null" ]; then
     printf 'no-pane\tno space %s. Available: %s\n' "$label" \
       "$(jq -r '.result.workspaces[].label' <<<"$ws" | tr '\n' ' ')" >&2
@@ -166,7 +240,7 @@ resolve_local_pane() {
     return 6
   fi
   panes=$(herdr pane list --workspace "$wsid")
-  pane=$(jq -r '.result.panes[0].pane_id' <<<"$panes")
+  pane=$(jq -r --arg w "$wsid" '(.result.panes | map(select(.pane_id == ($w + ":p1")))[0] // .[0]).pane_id' <<<"$panes")
   [ -z "$pane" ] || [ "$pane" = "null" ] && { printf 'no-pane\tno pane in %s\n' "$wsid" >&2; return 5; }
   printf '%s' "$pane"
 }
@@ -213,7 +287,7 @@ cmd_send() {
 
 case "${1:-list}" in
   -h|--help|help) usage 0 ;;
-  list) shift; cmd_list "$@" ;;
+  list|board) shift; cmd_list "$@" ;;
   me) cmd_me ;;
   send)
     shift
