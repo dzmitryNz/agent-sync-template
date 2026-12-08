@@ -29,11 +29,11 @@ die() { printf 'memory-archive: %s\n' "$1" >&2; exit 1; }
 add_meta() {
   local f="$1" tmp; shift
   tmp="$(mktemp)"
-  awk -v add="$(printf '%s\n' "$@")" '
+  ADD="$(printf '%s\n' "$@")" awk '
     NR==1 && /^---$/ { infm=1; print; next }
     infm && /^metadata:$/ { inmeta=1; print; next }
-    infm && inmeta && !/^  / { print add; inmeta=0; done=1 }
-    infm && /^---$/ { if (!done) { print "metadata:"; print add }; infm=0; print; next }
+    infm && inmeta && !/^  / { print ENVIRON["ADD"]; inmeta=0; done=1 }
+    infm && /^---$/ { if (!done) { print "metadata:"; print ENVIRON["ADD"] }; infm=0; print; next }
     { print }' "$f" > "$tmp" && cat "$tmp" > "$f"
   rm -f "$tmp"
 }
