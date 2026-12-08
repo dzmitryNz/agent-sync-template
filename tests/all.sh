@@ -21,6 +21,11 @@ if python3 "$ROOT/store/.claude/skills/retro/scripts/test_mine.py" >/dev/null 2>
 else
   printf 'FAIL  retro/scripts/test_mine.py\n'; failed+=(test_mine.py)
 fi
+if python3 -B -I "$ROOT/store/.claude/skills/deferred/scripts/test_sweep.py" >/dev/null 2>&1; then
+  printf 'ok    deferred/scripts/test_sweep.py\n'
+else
+  printf 'FAIL  deferred/scripts/test_sweep.py\n'; failed+=(test_sweep.py)
+fi
 echo
 [ ${#failed[@]} -eq 0 ] && { echo "all passed"; exit 0; }
 echo "failed: ${failed[*]}"

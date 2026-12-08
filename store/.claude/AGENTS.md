@@ -142,6 +142,10 @@ Do not include this block in the plan file.
 
 Plans are the only input for role agents: they do not open the tracker.
 
+Plan format (required fields, `## Task spec` with WHEN/THEN scenarios, `[PM REQUEST]` after ExitPlanMode)
+and the before-PR / tracker wrap-up steps live in the `plan-format` skill: load it before writing or
+updating a plan, before a PR, and when a task is done.
+
 Limits: by default work until the 5h limit is at 100% (the weekly one at 98%). Do not ask "continue on
 paid credits or wait for the reset?" before that. At 90% the `[agent-sync]` warning means: save
 progress to the plan, then go on. At the stop point the `ondemand-guard` hook says stop: write the
