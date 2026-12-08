@@ -1,0 +1,12 @@
+[Unit]
+Description=Telegram when herdr agent blocked (remote hosts)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=HERDR_NOTIFY_REMOTE=1
+Environment=PATH=%h/bin:%h/.local/bin:%h/.claude/hooks:/usr/bin:/bin
+ExecStart=%h/bin/herdr-notify.sh
+
+[Install]
+WantedBy=default.target
