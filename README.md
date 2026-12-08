@@ -212,6 +212,7 @@ Copy secret files by hand (next section). Do not add them to this repository.
 | Claude machine id | `~/.claude.json` | no |
 | DB passwords, API keys for the project | `$PROJECT_CREDS_DIR` (default `/home/me/acme-creds`) and gitignored `.env*` inside checkouts | no |
 | Telegram bot for "agent is waiting" | `~/.config/herdr-notify.env` (`chmod 600`) | no; missing file = the timer exits quietly |
+| Telegram relay bot (optional) | `~/.claude/channels/telegram/.env` (`chmod 600`) | no; missing file = the relay does not start |
 | Cross-host tailcat addresses | `~/.config/herdr-hosts.conf` (`chmod 600`) | no; an address is enough to connect |
 | Allowed exit IPs for geo-guard | `GEO_IPS_FILE` (default `~/.agent-sync/geo-allowed-ips`) | no; `geo-allowed-ips` is gitignored |
 | SSH keys, `gh` tokens | `~/.ssh`, `gh auth` | no |
@@ -277,6 +278,7 @@ Placeholders `init` replaces under `store/`: `{{PROJECT_NAME}}`, `{{PROJECT_ROOT
 | `PROJECT_GIT_ORG` | `$PROJECT_NAME` | GitHub org for `gh` and PR links |
 | `PROJECT_CREDS_DIR` | `${PROJECT_ROOT}-creds` | secrets outside the repos |
 | `PROJECT_BASE_BRANCH` | `origin/HEAD` of `--root` when it is a git checkout, otherwise `main` | `wt-new` and `project-develop` use `origin/<this>` |
+| `PROTECTED_BRANCHES` | `main master` | space-separated branches that `git-push-guard.sh` and `gh-merge-protected-base.sh` refuse to push or merge into |
 | `SYNC_SERVER` | empty | SSH alias; empty skips history sync |
 | `USER_LANGUAGE` | required by `init` | language of long chat answers |
 | `STAND_DB_HOST` | empty | LAN host of shared dev MySQL/Redis/Mongo; empty skips LAN DB mode |
@@ -322,7 +324,7 @@ Other knobs (environment, not the env file):
 
 ## What is synced
 
-From `sync.conf`: `~/.claude` rules, `settings.json`, hooks, skills and plans; herdr `config.toml`. `settings.local.json` stays on this machine. Per-project memory is opt-in: uncomment one `.claude/projects/<project-key>/memory` line in `sync.conf`. Cursor `~/.cursor/hooks.json` is the same pattern — commented out by default so install does not overwrite a user's own Cursor hooks; an example is in `store/.cursor/hooks.json`. Do not sync `herdr-agent-state.sh`; install the herdr Cursor integration instead.
+From `sync.conf`: `~/.claude` rules, `settings.json`, hooks, skills and plans; herdr `config.toml`. `settings.local.json` stays on this machine. Per-project memory is opt-in: uncomment one `.claude/projects/<project-key>/memory` line in `sync.conf`. Cursor `~/.cursor/hooks.json`, Codex `~/.codex/hooks.json` and Grok `~/.grok/hooks` are the same pattern — commented out by default so install does not overwrite a user's own Cursor hooks; an example is in `store/.cursor/hooks.json`. Do not sync `herdr-agent-state.sh`; install the herdr integration for that agent instead.
 
 `history-sync`, when `SYNC_SERVER` is set, sends every `*.jsonl` under `HISTORY_SRC`. The default is `~/.claude/projects`: transcripts of all Claude projects on this machine, not only this one. Set `HISTORY_SRC` to a single project directory to limit that, or leave `SYNC_SERVER` empty and history stays local.
 
@@ -357,12 +359,15 @@ bin/check.sh                            agent-sync-check: did sync come up after
 | `agent-sessions resume <id\|n> [--print]` | native resume per agent (`claude --resume`, `cursor-agent --resume`, `opencode --session`, `mimo --session`, `grok --resume`, `codex resume`) |
 | `agent-sessions brief <id>` | digest via a shape-based normalizer (jsonl or sqlite) |
 | `agent-sessions pickup <id\|n> [--agent claude\|cursor\|opencode\|mimo\|grok\|codex] [--print]` | new session with a digest; `--agent` is where to launch |
+| `agent-sessions ctx <id\|n> [--list] [--tail N] [--user-only] [--no-tools] [--thinking] [--full] [--max-chars N] [--from DATE] [--out FILE]` | prints a Claude or OpenCode transcript as text to paste into the context of an already running session (`agent-session-ctx`) |
 | `registry-backfill.sh` | Claude jsonl + OpenCode/Mimo SQLite into the session registry (`transcript: sqlite:<db>`; DBs stay local) |
 | `session-transcript-normalize.sh` | used by `brief`/`pickup`: record shape → user prompts / edits / shell commands |
 | `register-me [--id <session-id>] "what I am working on"` | record a session started before the hook existed |
 | `herdr-spaces [list [host...]]` / `me` / `send <host> <label> [msg\|--file path]` | |
 | `herdr-pane-reply <pane_id>` | last `[… RESULT]` block; exit 1 if none |
 | `template-drift.sh` / `--diff [path]` / `--mark [sha]` | only for people who port a live repo back into this template |
+
+Memory tools (not on `PATH` by default; the memory dir is `~/.claude/projects/$PROJECT_KEY/memory`): `memory-archive.sh [--dir memdir] <old> (<new> | --reason "<why>")` moves a replaced or wrong memory to `archive/` with `archived`, `superseded_by` and `reason` metadata, drops its `MEMORY.md` line and lists memories that still link `[[old]]`. `memory-stale.sh [--mark] [memdir]` reports memories whose backticked paths or scripts no longer exist; `--mark` writes `stale:` metadata and a ` [stale]` suffix in the index, and removes both when the reference is back.
 
 Worktree helpers (not on `PATH` by default): `herdr-handoff.sh [--no-clear] <pane_id> <skill> [message]`, `herdr-pane-send.sh`, `herdr-agent-send.sh <host> <pane\|--label L>`, `herdr-host-ping.sh <host> [Label]`.
 
@@ -412,10 +417,31 @@ Wired in `store/.claude/settings.json`. A hook with no `"async": true` can block
 | `block-dangerous-rm.sh` | PreToolUse Bash | yes | Blocks `rm -rf` of `/`, `$HOME`, or a glob that covers everything. |
 | `prevent-secret-commit.sh` | PreToolUse Bash | yes | Blocks `git commit` of likely secrets, `.env`, or `node_modules`. |
 | `project-worktree-via-wt-new.sh` | PreToolUse Bash and EnterWorktree | yes | Blocks raw `git worktree add\|move` under `PROJECT_ROOT`. Use `wt-new`. |
+| `block-secret-read.sh` | PreToolUse Read, Grep, Bash | yes | Blocks reading `.env`, `.env.*` (not `.example`) and anything under `PROJECT_CREDS_DIR` into context. `--defaults-extra-file`, `source .env` and `grep -q/-c/-l` stay allowed. |
+| `git-push-guard.sh` | PreToolUse Bash | yes | Blocks `git push --force`, `-f` and `+refspec` everywhere. Under `PROJECT_ROOT` it also blocks a push to any branch in `PROTECTED_BRANCHES`, including a plain `git push` while on one. `--force-with-lease` is allowed. |
+| `gh-merge-protected-base.sh` | PreToolUse Bash | yes | Blocks `gh pr merge` when the PR base is in `PROTECTED_BRANCHES`, or when the base cannot be read. Pair it with an allow rule `Bash(gh pr merge:*)`. |
+| `sql-guard.sh` | PreToolUse Bash | ask or deny | Destructive SQL or Mongo commands through a DB client (drop, truncate, schema change, delete or update without a filter): asks, and denies when the command text mentions `replica`, `staging` or `prod`. |
+| `repeat-call-guard.sh` | PreToolUse (all tools) | no | Warns the agent when the same call (tool and input) repeats 3 times in the last 10 calls. `REPEAT_GUARD_DIR` overrides the state folder. |
+| `question-guard-stop.sh` | Stop | yes, once | A reply that ends with a plain question and has no `[awaiting-user]` block is sent back once to be rewritten with the question block from `AGENTS.md`. |
+| `sync-stuck-guard.sh` | UserPromptSubmit | no | When `agent-sync` is stuck (unresolved merge conflict, rejected push), tells the agent once per session, then again after `SYNC_STUCK_QUIET_MINUTES` (default 20). `note_sync_failure` in `agent-sync.sh` writes the state file `~/.cache/agent-sync/sync-stuck` and removes it after a good push. |
+| `dev-result-claim-check.sh` | PreToolUse Bash | yes | Blocks a `[DEV RESULT]` sent through `herdr-pane-send.sh` that names a PR but has no `Claim check:` line (`agent-developer` step 7). |
 
 `limit-pace.sh` is not a hook. The sidebar calls it. Forecast = used% × window / elapsed. Window is 5 hours (session) and 7 days (week). A reset time with no zone uses `LIMIT_PACE_TZ`, or `LIMIT_PACE_GAP_HOURS` when that is empty. ↑ under 60% (headroom), no arrow 60–100%, ↓ 100–130%, ↓↓ above 130% or already at 100%. The first 10% of the window has no arrow, except at 100%. A missing reset date has no arrow. The herdr font does not draw emoji, so the marks are `↑` `↓` `↓↓`.
 
 `limit-schedule.sh` and `limit-deferred-handoff.sh` live in `bin/`. The former is the shared Linux timer helper; the latter queues a herdr handoff until after the usage reset and drains it from `limit-wake-hook --run`.
+
+QA and role helpers in `store/.claude/hooks/` (not hooks, run by the role agents; `herdr-role-label.sh` and `herdr-task-role.sh` need herdr):
+
+| Script | What it does |
+|---|---|
+| `qa-run.sh <worktree> [--suites type-check,lint,unit,integration] [--paths a,b] [--timeout s] [--to pane]` | Runs the repo's npm scripts and prints one short `[QA RUN]` report; on failure only the failed tests or errors. Each suite is killed after its timeout. Full logs in `~/.cache/qa-run/`. Exit 0 ok, 1 fail. |
+| `qa-compare.sh <head-wt> <base-wt> [--suites unit,integration] [--paths a,b] [--red] [--to pane]` | Re-runs only the failed files on a clean base worktree and splits failures into regressions and pre-existing ones. `--red` copies the branch's changed tests into the base and checks that they fail there and pass on the branch. |
+| `herdr-role-label.sh <Role>` | Role agents call it first: prints `space` on the space's first pane, otherwise names the tab `<Role>` and prints `tab:<Role>`. |
+| `herdr-task-role.sh <Developer\|QA> [--new]` | PM: finds or creates a Developer or QA tab in its own space (max 2 per role) and starts the role agent with `~/.claude/roles/` settings. |
+| `herdr-agents-table.sh` | Table of the local herdr spaces: space, agent, state, detail. |
+| `herdr-pane-board.sh` | Library for `herdr-pane-meta.sh` (sourced): the task and waiting columns from the `[… REQUEST]` prompt, and a plain-text question as the last reply marks the pane as waiting for the user. |
+
+`bin/role-transcripts-clean.sh [--older-than-days N] [--apply] [--remote]` lists (dry run by default) or deletes transcripts of standing role agents, found by `bin/role-agent-prompts.ere`. Ordinary sessions are not touched. `--remote` also deletes the copies on `HISTORY_REMOTE`.
 
 ## Cursor hooks
 
@@ -431,6 +457,20 @@ Cursor talks a different hook protocol (`continue` / `user_message` JSON, its ow
 | `cursor-limit-guard.sh` | (optional) | Stays quiet: Claude quota text must not enter a Cursor prompt. |
 
 `cursor-usage.sh` is not a Cursor hook entry; the pane meta adapter calls it (`--cached` on prompt/tool events, network refresh on stop).
+
+
+## Codex and Grok hooks
+
+Codex and Grok Build use Claude-style hook payloads, so no adapters are needed: the example files call the same scripts directly with `AGENT=codex` / `AGENT=grok`. Copy or merge them by hand, or uncomment `.codex/hooks.json` / `.grok/hooks` in `sync.conf` after you opt in. `bin/check.sh` reports their symlinks (`skip` while not linked).
+
+| File | What it wires |
+|---|---|
+| `store/.codex/hooks.json` | SessionStart, UserPromptSubmit, Stop, SessionEnd, PreToolUse, Notification: `session-record.sh`, `awake-hook.sh`, `herdr-pane-meta.sh` (`HERDR_META_AGENT=codex`). Most entries run `async`. |
+| `store/.grok/hooks/agent-sync.json` | Same set for Grok (`AGENT=grok`), plus `geo-guard.sh` (fail-closed) on UserPromptSubmit and the Telegram/observer Stop hooks. |
+| `store/.grok/hooks/herdr.json` | Calls the herdr-managed `herdr-agent-state.sh` for pane agent-state; install the herdr Grok integration first. |
+| `bin/grok-plan-resume.sh` | SessionStart `source=new` (Grok's `/new` and `/clear`): runs `plan-resume.sh` as a clear and returns the plan as `systemMessage`. |
+
+The Telegram Stop hook in the Grok file is optional: drop that entry if you do not use the relay.
 
 ## Skills
 
@@ -452,6 +492,8 @@ Role skills live in a herdr space. The requester sends `[TAG REQUEST]` and the r
 | `remote-agents` | | Message an agent on another host. |
 | `retro` | | Mine session transcripts into memory proposals. `scripts/ttl-sim.sh` compares prompt-cache cost of `5m` vs `1h`. |
 | `pr-review-retro` | | Mine GitHub review comments and `[REVIEW RESULT]` into repeated keys. |
+| `plan-format` | | Plan file format (`## Task spec`, WHEN/THEN scenarios, open questions, role panes), `[PM REQUEST]` after the plan, before-PR and tracker wrap-up steps. |
+| `deferred` | | Weekly sweep of postponed work: the project's `do-later.md`, "for later" phrases in sessions, optional open plan items. `scripts/sweep.py`; `memory-stale.sh --mark` for stale memories. |
 | `init` | | Write or trim a repo's `AGENTS.md`. |
 
 Project recipe skills (test-data how-tos) are yours to add; name them `{{PROJECT_NAME}}-<topic>`.
@@ -481,6 +523,16 @@ On each host:
 5. On every other host add `host=tc-address` to `~/.config/herdr-hosts.conf` (`chmod 600`). Exchange addresses on a channel you already trust.
 
 The unit reuses `~/.ssh/authorized_keys`.
+
+## Telegram relay (optional)
+
+Talk to agents from Telegram: `to-host-a/QA: status` goes to the herdr space QA on host-a, and the Stop hook sends the answer back. One poller on an always-on relay host serves all agent hosts. This feature is optional and needs its own env file (`~/.claude/channels/telegram/.env` with `TELEGRAM_BOT_TOKEN` and `TG_ALLOWED_ID`, `chmod 600`). Without it nothing runs. Placeholders: `relay/telegram.env.example`. Setup, commands and files: [relay/README.md](relay/README.md).
+
+```bash
+RELAY_SSH=jdoe@myserver AGENT_HOSTS=host-a,host-b bash ~/.agent-sync/bin/install-telegram-relay.sh
+```
+
+`RELAY_SSH` and `AGENT_HOSTS` have no defaults. Related: `HERDR_LIMITS_HOST`, `HERDR_LIMITS_TZ` (limits block of `list spaces`). Hook wiring: `telegram-bridge-stop.sh` as a `Stop` hook.
 
 ## Tests
 
