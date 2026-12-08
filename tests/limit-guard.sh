@@ -142,6 +142,24 @@ t_battery_absent() {
   check "silent without a battery" test -z "$out"
 }
 
+# --- 13. the reset has passed: cached percentages are stale, stay silent -----
+t_reset_passed() {
+  limits 10 99
+  printf 'SHARED_WEEK_RESET_TS=%s\n' "$(( $(date +%s) - 3600 ))" >> "$LIMIT_STATE_DIR/usage-limits"
+  local out; out="$(fire)"
+  check "silent after the reset" test -z "$out"
+}
+
+# --- 14. the reset is ahead: warn as before ----------------------------------
+t_reset_ahead() {
+  limits 99 10
+  printf 'SHARED_SESSION_RESET_TS=%s\n' "$(( $(date +%s) + 3600 ))" >> "$LIMIT_STATE_DIR/usage-limits"
+  local out; out="$(fire)"
+  check "warning issued" test -n "$out"
+}
+
+run_test "reset has passed: silent"           t_reset_passed
+run_test "reset is ahead: warns"              t_reset_ahead
 run_test "battery low: warn"  t_battery_low
 run_test "low charge on mains power is not an alarm" t_battery_charging
 run_test "enough charge: silent"            t_battery_enough

@@ -141,5 +141,24 @@ class CostlyBlockPrint(unittest.TestCase):
         self.assertIn('## Expensive commands', out)
 
 
+class HistoryWindow(unittest.TestCase):
+    def test_skips_history_corrections_older_than_since(self):
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        hist = tmp / 'history.jsonl'
+        rows = []
+        for sid, day in (('aaaaaaaa-old', 1), ('bbbbbbbb-new', 20)):
+            ts = datetime.datetime(2026, 11, day, 12, 0).timestamp() * 1000
+            rows.append(json.dumps({'project': '/home/me/acme', 'sessionId': sid,
+                                    'display': 'that is wrong', 'timestamp': ts}))
+        hist.write_text('\n'.join(rows) + '\n')
+        orig = mine.HISTORY
+        mine.HISTORY = hist
+        try:
+            out = mine.history_corrections('/home/me/acme', set(), since='2026-11-18T12:42')
+        finally:
+            mine.HISTORY = orig
+        self.assertEqual([c[1] for c in out], ['bbbbbbbb'])
+
+
 if __name__ == '__main__':
     unittest.main()

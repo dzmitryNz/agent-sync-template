@@ -8,6 +8,7 @@ set -u
 for _compat in "$(dirname "$(readlink -f "$0")")/../../../bin/lib/compat.sh" "${SYNC_HOME:-$HOME/.agent-sync}/bin/lib/compat.sh"; do [ -f "$_compat" ] && { . "$_compat" || exit 1; break; }; done
 
 pane=${1:?pane_id}; shift
+pane=${pane#"$(hostname -s)":}  # From "host-a:wA6:p1" on host-a; herdr knows only "wA6:p1"
 msg=${1-}
 [ $# -eq 0 ] && msg=$(cat)
 [ -z "$msg" ] && { printf 'send-fail\tempty message\n' >&2; exit 1; }

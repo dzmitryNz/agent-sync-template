@@ -22,7 +22,7 @@ A different model still runs this role. Name it in the confirmation line as `Mod
 Bring the Claude variant of the role up at `low` — with a flag in the start command:
 
 ```
-herdr agent start <name> --kind claude --pane <pane> -- --model sonnet --effort low
+herdr agent start <name> --kind claude --pane <pane> -- --model sonnet --effort low --settings "$HOME/.claude/roles/role.settings.json" --strict-mcp-config --mcp-config "$HOME/.claude/roles/none.mcp.json"
 ```
 
 Reason: QA runs given commands and sorts failures into three buckets —
@@ -102,6 +102,8 @@ Do not run tests on its own initiative.
 On self-assignment the agent gives its workspace the right label itself — the user does not need to
 rename it by hand:
 
+First run `~/.claude/hooks/herdr-role-label.sh QA`. `tab:QA` = this pane is not the first one in its space (a role tab in a task space): the helper named the tab, the hook keeps `QA · <branch>` there; do **not** rename the workspace, its label belongs to the PM pane `<ws>:p1`. `space` = rename the workspace as below. `skip` = no herdr, skip the step.
+
 ```bash
 herdr-spaces me          # current label
 herdr-spaces list                              # is there already another space with label "QA"
@@ -160,26 +162,65 @@ Focus: auth.repository findIds            # optional — what exactly changed
 ## QA agent work
 
 1. Model check (see above).
-2. The branch worktree — `wt-new <repo> <task> --branch <branch>`; for baseline —
-   `wt-new <repo> <task>-base` (detached on fresh `origin/develop`, not
+2. **First run `qa-run.sh` on the branch worktree** (from the request; if none, create it as in step 3)
+   (unit/type-check/lint; integration only if requested, with the setup from step 4):
+   ```bash
+   ~/.claude/hooks/qa-run.sh <worktree> --suites <type-check,lint,unit[,integration]>
+   ```
+   It prints a short report (`[QA RUN] <repo> · <branch> · OK|FAIL`, failed tests and
+   `error TS` lines only, full logs in `~/.cache/qa-run/<worktree>/`). Do not read the logs
+   unless the report is not enough to classify a failure.
+   - **OK** → send the report to `From` with `--to <From_pane>` (or the helper below) and stop:
+     no baseline, no further commands.
+   - **FAIL** in unit/integration → compare with the baseline worktree (step 3) in one command:
+     ```bash
+     ~/.claude/hooks/qa-compare.sh <branch-wt> <base-wt> [--suites unit,integration] [--paths a,b]
+     ```
+     It re-runs only the failed files on base and prints `regression:` / `pre-existing:` lines;
+     exit 1 only on regressions. Base must be clean (exit 2 otherwise). This replaces steps 5–6 for
+     these suites; type-check/lint failures you still classify by hand.
+   - **RED check** (request asks to prove the new tests catch the bug):
+     `qa-compare.sh <branch-wt> <base-wt> --red`. It copies the test files changed on the branch
+     into base, runs them there and on the branch, then restores base. `RED OK` = each fails on
+     base and the branch is green; `passes on base (does not catch the bug)` is a finding.
+   - Specific files only: `--paths a.test.ts,b.test.ts` (both scripts; passed to jest after `--`).
+   - Each suite is killed after 900 s (integration 2700 s); `--timeout <sec>` changes it.
+     `<suite>: TIMEOUT` = hung: find the suite with `--paths` one file at a time, then report it
+     (classify as pre-existing if it hangs on base too). Never raise the limit to "wait it out".
+   - `environment: node_modules missing` → `[QA BLOCKED]`, or `npm ci` in the worktree if it is yours.
+   - Manual jest (step 4) only when the scripts cannot express the request.
+3. The branch worktree — `wt-new <repo> <task> --branch <branch>`; for baseline —
+   `wt-new <repo> <task>-base` (detached on fresh `origin/{{PROJECT_BASE_BRANCH}}`, not
    `git stash` in someone else's checkout) — work in a worktree, not the shared checkout. **Do not
    set** `--env` unless you mean to: a copied `.env` can point at a shared remote cache.
-3. Commands — as in the repository's `CLAUDE.md`/`AGENTS.md`, with known
+4. Commands — as in the repository's `CLAUDE.md`/`AGENTS.md`, with known
    corrections:
    - jest in an ESM repo — `NODE_ENV=test node --experimental-vm-modules
      node_modules/.bin/jest ...`, not bare `npx jest`; `--bail=0` for the full
      picture.
+   - **Every manual run has a time limit:** `timeout -k 30 <sec> node ... jest ... --forceExit
+     --testTimeout=60000`. A background run with no limit can hang for hours without output:
+     QA waits for a completion notice, PM waits for `[QA RESULT]`, and nobody moves. If a
+     background run gives no notice when its limit has passed, check it (`pgrep -fa jest`, the
+     log tail) and kill it yourself.
+   - **Direct jest skips the npm script's env.** Before calling jest directly, read the script
+     `npm run <name>` runs and set the same env (DB host/port/name of the test database). When
+     all tests of a suite fail (or every suite fails), run the database-connection test first
+     and fix the env; never report such a run as test failures.
+   - **Always add `--maxWorkers=3`** to every jest run (also baseline). The default is
+     cores-1 workers of ~800 MB each: it can saturate the machine, push it into swap and freeze
+     the desktop. Run the branch and the baseline one after another, never in parallel.
    - Project-specific commands and known environment-only failures (test DB container,
      init scripts, import landmines): add them here for your stack. A failure that is
      environment, not code, is reported as `environment`, not `regression`.
-4. Run the branch and baseline with identical commands. Compare **by the list
+5. Run the branch and baseline with identical commands. Compare **by the list
    of suites/cases**, not by numbers.
-5. Classify each failure: `regression` (green on baseline, red
+6. Classify each failure: `regression` (green on baseline, red
    on the branch), `pre-existing` (red in both), `environment` (ETIMEDOUT,
    KnexTimeout, Cannot find module, ENOSPC). For a regression — the first
    meaningful error line and the test file, no stack.
-6. Do not paste command output into the report; the full log goes to
-   `<worktree>/logs/qa-<suite>.log`, the path in the report.
+7. Do not paste command output into the report; the full log is in `~/.cache/qa-run/<worktree>/` (qa-run.sh)
+   or `<worktree>/logs/qa-<suite>.log` for manual runs; the path in the report.
 
 ## Reply
 
@@ -196,6 +237,8 @@ Pre-existing (red on develop too)
 
 Environment
 3. auth.integration — timeout talking to the test database, 4/10 on develop as well
+
+Not verified: suites skipped or broken by the environment; new tests from the request not shown RED on base; or "none"
 
 Logs: <worktree>/logs/qa-*.log
 ```

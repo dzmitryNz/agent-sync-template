@@ -27,10 +27,12 @@ prompt="$(jq -r '.prompt // ""'       <<<"$payload" 2>/dev/null)"
 transcript="$(jq -r '.transcript_path // ""' <<<"$payload" 2>/dev/null)"
 [ "$transcript" = null ] && transcript=''
 
-# Cursor runs both its own hooks and ~/.claude/settings.json: the second call comes
-# without AGENT and used to overwrite cursor back to claude. An explicit AGENT wins;
-# otherwise we detect Cursor by the transcript path / payload fields and do not roll back.
-cursor_hint="$(jq -r '
+# Cursor/Grok may fire both their own hook (with AGENT=...) and the hook from
+# ~/.claude/settings.json without AGENT. An explicit AGENT wins; otherwise we detect
+# the agent by transcript path / payload fields and do not roll back to claude.
+# The ~/.grok/.../agent-transcripts path used to match the cursor heuristic
+# (any agent-transcripts), so the match is narrow.
+agent_hint="$(jq -r '
   if (.cursor_version // "") != "" then "cursor"
   elif ((.workspace_roots // []) | length) > 0 then "cursor"
   elif .hook_event_name == "beforeSubmitPrompt" then "cursor"
@@ -41,7 +43,9 @@ cursor_hint="$(jq -r '
   end
 ' <<<"$payload" 2>/dev/null)"
 case "$transcript" in
-  */.cursor/*|*/agent-transcripts/*) cursor_hint=cursor ;;
+  */.grok/*)   agent_hint=grok ;;
+  */.cursor/*) agent_hint=cursor ;;
+  */.codex/*)  agent_hint=codex ;;
 esac
 
 # The plan file, if the agent was just writing one: a fresh session picks up the work
@@ -86,15 +90,19 @@ jq -n \
   --argjson prev "$prev" \
   --arg sid "$sid" --arg host "$HOST" --arg home "$HOME" \
   --arg agent "${AGENT:-}" \
-  --arg cursor_hint "${cursor_hint:-}" \
+  --arg agent_hint "${agent_hint:-}" \
   --arg cwd "$cwd" --arg prompt "$prompt" --arg transcript "$transcript" \
   --arg now "$now" --arg plan "$plan" \
   --arg ws "${HERDR_WORKSPACE_ID:-}" --arg tab "${HERDR_TAB_ID:-}" --arg pane "${HERDR_PANE_ID:-}" \
   '{
      session_id:   $sid,
      agent:        (if $agent != "" then $agent
-                    elif $cursor_hint == "cursor" then "cursor"
-                    elif (($prev.transcript // "") | test("/\\.cursor/|/agent-transcripts/")) then "cursor"
+                    elif $agent_hint == "grok" then "grok"
+                    elif $agent_hint == "cursor" then "cursor"
+                    elif $agent_hint == "codex" then "codex"
+                    elif (($prev.transcript // "") | test("/\\.grok/")) then "grok"
+                    elif (($prev.transcript // "") | test("/\\.cursor/")) then "cursor"
+                    elif (($prev.transcript // "") | test("/\\.codex/")) then "codex"
                     else ($prev.agent // "claude") end),
      host:         $host,
      home:         $home,

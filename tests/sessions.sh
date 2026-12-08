@@ -84,6 +84,57 @@ t_agent_from_cursor_payload() {
   check "directory from workspace_roots" test "$(field sess-pl .cwd)" = /home/me/proj
 }
 
+# Grok keeps jsonl under ~/.grok/.../agent-transcripts/ — the old "any agent-transcripts"
+# heuristic labelled it cursor.
+t_agent_from_grok_transcript() {
+  jq -nc '{hook_event_name:"UserPromptSubmit", session_id:"sess-gk",
+           cwd:"/home/me/proj", prompt:"grok probe",
+           transcript_path:"/home/x/.grok/agent-host/projects/p/agent-transcripts/sess-gk/sess-gk.jsonl"}' \
+    | "$HOOK" >/dev/null 2>&1
+  check "agent from the Grok path" test "$(field sess-gk .agent)" = grok
+}
+
+t_agent_grok_override() {
+  AGENT=grok event UserPromptSubmit sess-gk2 /home/me/proj "grok session"
+  check "AGENT=grok" test "$(field sess-gk2 .agent)" = grok
+  event UserPromptSubmit sess-gk2 /home/me/proj "more"
+  check "a repeat without AGENT does not overwrite grok" test "$(field sess-gk2 .agent)" = grok
+}
+
+t_grok_resume() {
+  AGENT=grok event UserPromptSubmit sess-gk-r /home/me/proj "fixing on grok"
+  out="$("$CLI" resume sess-gk-r --print 2>&1)"
+  check "changes to the directory" grep -q "cd '/home/me/proj'" <<<"$out"
+  check "resumes grok" grep -q 'grok --resume sess-gk-r' <<<"$out"
+  check "does not call claude" bash -c "! grep -q 'claude --resume' <<<\"$out\""
+}
+
+t_brief_grok() {
+  local sid=gk-brief-1
+  local dir="$HOME/.grok/agent-host/projects/home-me-proj/agent-transcripts/$sid"
+  mkdir -p "$dir" "$SESSIONS_DIR/$SESSIONS_HOST" "$HOME/proj"
+  local f="$dir/$sid.jsonl"
+  jq -nc '{role:"user", message:{content:[{type:"text",
+    text:"<timestamp>t</timestamp>\n<user_query>\nbrief probe on grok\n</user_query>"}]}}' > "$f"
+  jq -nc '{role:"assistant", message:{content:[
+      {type:"tool_use", name:"StrReplace", input:{path:"/home/me/proj/src/a.ts"}},
+      {type:"tool_use", name:"Shell", input:{command:"npm test"}}]}}' >> "$f"
+  jq -nc --arg id "$sid" --arg tr "$f" \
+    '{session_id:$id, agent:"grok", host:"machine-a", home:"/home/me",
+      cwd:"/home/me/proj", transcript:$tr, started_at:"2026-01-01T00:00:00Z",
+      last_seen:"2026-01-01T01:00:00Z", first_prompt:"probe", last_prompt:"probe"}' \
+    > "$(rec "$sid")"
+
+  out="$("$CLI" brief "$sid" 2>&1)"
+  check "grok: prompt from user_query" grep -q 'brief probe on grok' <<<"$out"
+  check "grok: files" grep -q 'a.ts' <<<"$out"
+  check "grok: commands" grep -q 'npm test' <<<"$out"
+
+  local rc; "$CLI" pickup "$sid" --agent grok --print >"$TMP/pickup-gk-out" 2>"$TMP/pickup-gk-err"; rc=$?
+  check "grok pickup --print does not refuse" test "$rc" -eq 0
+  check "grok pickup hints at the grok transcript" grep -q '\.grok/' "$TMP/pickup-gk-out"
+}
+
 # --- 1. the hook creates a session record ------------------------------------
 t_records() {
   event UserPromptSubmit sess-1 /home/me/proj "first task"
@@ -699,6 +750,10 @@ run_test "the agent is overridden by a variable"      t_agent_override
 run_test "a repeated hook does not overwrite cursor"       t_agent_not_clobbered
 run_test "agent from a Cursor transcript"            t_agent_from_cursor_transcript
 run_test "agent from a Cursor payload without AGENT"      t_agent_from_cursor_payload
+run_test "agent from a Grok transcript"                  t_agent_from_grok_transcript
+run_test "AGENT=grok and a repeat does not overwrite"   t_agent_grok_override
+run_test "Grok: resume calls grok --resume"             t_grok_resume
+run_test "brief/pickup for Grok jsonl"                  t_brief_grok
 run_test "the hook creates a session record"           t_records
 run_test "first and last prompt"              t_prompts
 run_test "the herdr workspace goes into the record"      t_herdr

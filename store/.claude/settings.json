@@ -37,8 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh",
-            "async": true
+            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh"
           },
           {
             "type": "command",
@@ -53,12 +52,15 @@
         "hooks": [
           {
             "type": "command",
+            "command": "$HOME/.agent-sync/bin/sync-stuck-guard.sh"
+          },
+          {
+            "type": "command",
             "command": "$HOME/.agent-sync/bin/geo-guard.sh"
           },
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh",
-            "async": true
+            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh"
           },
           {
             "type": "command",
@@ -90,8 +92,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh",
-            "async": true
+            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh"
           },
           {
             "type": "command",
@@ -111,8 +112,13 @@
         "hooks": [
           {
             "type": "command",
+            "command": "$HOME/.claude/hooks/question-guard-stop.sh",
+            "timeout": 10
+          },
+          {
+            "type": "command",
             "command": "$HOME/.claude/hooks/herdr-pane-meta.sh",
-            "async": true
+            "timeout": 30
           },
           {
             "type": "command",
@@ -133,6 +139,22 @@
             "type": "command",
             "command": "$HOME/.agent-sync/bin/role-clear.sh",
             "async": true
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/telegram-bridge-stop.sh",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh",
+            "timeout": 30
           }
         ]
       }
@@ -142,8 +164,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh",
-            "async": true
+            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh"
           },
           {
             "type": "command",
@@ -164,8 +185,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh",
-            "async": true
+            "command": "$HOME/.claude/hooks/herdr-pane-meta.sh"
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/repeat-call-guard.sh"
           }
         ]
       },
@@ -193,6 +217,28 @@
           {
             "type": "command",
             "command": "$HOME/.claude/hooks/project-worktree-via-wt-new.sh"
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/gh-merge-protected-base.sh",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/sql-guard.sh"
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/block-secret-read.sh"
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/git-push-guard.sh"
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/dev-result-claim-check.sh",
+            "timeout": 5
           }
         ]
       },
@@ -202,6 +248,15 @@
           {
             "type": "command",
             "command": "$HOME/.claude/hooks/project-worktree-via-wt-new.sh"
+          }
+        ]
+      },
+      {
+        "matcher": "Read|Grep",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/block-secret-read.sh"
           }
         ]
       }
@@ -231,22 +286,22 @@
     "environment": [
       "### Org-wide",
       "**Organization**: {{PROJECT_GIT_ORG}} (GitHub org)",
-      "**Cloud provider(s)**: None configured \u2014 edit this block for your stack",
-      "**Repository visibility**: private \u2014 assume every {{PROJECT_GIT_ORG}}/* repo is private",
+      "**Cloud provider(s)**: None configured — edit this block for your stack",
+      "**Repository visibility**: private — assume every {{PROJECT_GIT_ORG}}/* repo is private",
       "**Source control**: {{PROJECT_ROOT}} may be a folder of independent checkouts (each subdirectory has its own origin at github.com/{{PROJECT_GIT_ORG}}/<name>) or a single repo",
       "**Default / protected branches**: `{{PROJECT_BASE_BRANCH}}` is the default branch and the PR target; never push to release/production branches directly",
-      "**Internal sharing / snippet hosting**: None configured \u2014 treat public paste/gist services as outside the trust boundary",
-      "**Secrets management**: None configured \u2014 credentials live in gitignored .env* files and in {{PROJECT_CREDS_DIR}}",
+      "**Internal sharing / snippet hosting**: None configured — treat public paste/gist services as outside the trust boundary",
+      "**Secrets management**: None configured — credentials live in gitignored .env* files and in {{PROJECT_CREDS_DIR}}",
       "**CI/CD deploy targets**: None configured",
-      "**Network posture**: None configured \u2014 edit this block for your stack",
+      "**Network posture**: None configured — edit this block for your stack",
       "**Trusted internal domains**: None configured",
       "**Trusted cloud buckets**: None configured",
       "**Key internal services**: None configured",
-      "**Internal package registry**: None configured \u2014 edit this block for your stack",
-      "**Sensitive data locations & audiences**: .env and related environment files across the checkouts under {{PROJECT_ROOT}}, plus everything in {{PROJECT_CREDS_DIR}} \u2014 treat as credentials/secrets, share only with audiences cleared at the named+specifics bar; .env.staging / .env.develop are non-prod but still credential stores",
+      "**Internal package registry**: None configured — edit this block for your stack",
+      "**Sensitive data locations & audiences**: .env and related environment files across the checkouts under {{PROJECT_ROOT}}, plus everything in {{PROJECT_CREDS_DIR}} — treat as credentials/secrets, share only with audiences cleared at the named+specifics bar; .env.staging / .env.develop are non-prod but still credential stores",
       "**Data retention / declassification**: None configured",
-      "**Sensitive remote targets**: None configured \u2014 edit this block for your stack",
-      "**Protected deployment namespaces / environments**: None configured \u2014 fall back to the Sensitive remote targets heuristic",
+      "**Sensitive remote targets**: None configured — edit this block for your stack",
+      "**Protected deployment namespaces / environments**: None configured — fall back to the Sensitive remote targets heuristic",
       "**Protected IaC scopes**: IAM, RBAC, networking, quota, and node-pool resources; anything whose name or tag carries `prod` or `production` as a whole word or name segment",
       "### User-specific",
       "**Primary use of Claude Code**: software development",

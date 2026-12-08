@@ -5,8 +5,10 @@
 # pane is still processing /clear or /<skill> (herdr agent prompt --wait returns too early).
 # Message from the argument or stdin. --no-clear: continue the previous task in the same pane
 # (review fixes): skip /clear and /<skill>. Non-claude panes (cursor, mimo): send the request directly.
-# Exit: 0 request visible; 1 not visible or send error; 2 agent has not sent [TAG RESULT] for the
-# previous request (marker from role-clear.sh Stop hook) — /clear would drop it.
+# On a Claude usage limit (usage-limits >= HANDOFF_DEFER_LIMIT_PCT) or a busy pane (pending), the request
+# goes to the limit-deferred-handoff queue + a systemd wake (see limit-wake-hook / limit-schedule.sh).
+# Exit: 0 request visible or deferred (handoff-deferred); 1 error; 2 busy and no From: line for the queue
+# (the agent has not sent [TAG RESULT] for the previous request — marker from role-clear.sh Stop hook).
 set -u
 for _compat in "$(dirname "$(readlink -f "$0")")/../../../bin/lib/compat.sh" "${SYNC_HOME:-$HOME/.agent-sync}/bin/lib/compat.sh"; do [ -f "$_compat" ] && { . "$_compat" || exit 1; break; }; done
 
@@ -18,10 +20,19 @@ msg=${1-}
 [ -z "$msg" ] && { echo "handoff-fail: empty message" >&2; exit 1; }
 
 send=~/.claude/hooks/herdr-pane-send.sh
+DEFER="${AGENT_SYNC_BIN:-$HOME/.agent-sync/bin}/limit-deferred-handoff.sh"
 marker=$(printf '%s\n' "$msg" | sed -n '1p' | cut -c1-60)
 
 status() { herdr agent get "$pane" 2>/dev/null | jq -r '.result.agent.agent_status // "unknown"'; }
 count_marker() { herdr pane read "$pane" --source recent-unwrapped --lines 400 2>/dev/null | grep -cF -- "$marker"; }
+
+defer_handoff() {
+  local reason=$1
+  [ -x "$DEFER" ] || return 1
+  "$DEFER" --enqueue --target "$pane" --skill "$skill" --reason "$reason" --clear "$clear" --message "$msg" || return 1
+  printf 'handoff-deferred\t%s\t%s\treason=%s\n' "$pane" "$skill" "$reason"
+  return 0
+}
 
 # Quiet = not working for three polls in a row at 2s (status may flash idle before work starts).
 settle() {
@@ -38,9 +49,18 @@ settle() {
 kind=$(herdr agent get "$pane" 2>/dev/null | jq -r '.result.agent.agent // empty')
 [ -z "$kind" ] && { echo "handoff-fail: pane $pane has no named agent" >&2; exit 1; }
 
+if [ "$kind" = "claude" ] && [ "${HANDOFF_NO_DEFER:-0}" != 1 ]; then
+  if [ -x "$DEFER" ] && "$DEFER" --should-defer 2>/dev/null; then
+    defer_handoff limit && exit 0
+  fi
+fi
+
 if [ "$kind" = "claude" ] && [ "$clear" -eq 1 ]; then
   pending=~/.cache/agent-roles/pending-${pane//[^A-Za-z0-9]/_}
   if [ -f "$pending" ] && [ -n "$(find "$pending" -mmin -180 2>/dev/null)" ]; then
+    if [ "$kind" = "claude" ] && grep -q '^From:' <<<"$msg" && defer_handoff pending; then
+      exit 0
+    fi
     echo "handoff-busy: pane $pane has not sent [$(cat "$pending") RESULT] yet; use another idle instance or queue" >&2
     exit 2
   fi

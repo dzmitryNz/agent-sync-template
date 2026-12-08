@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""agent-session-ctx - read an agent session as context INSIDE THE CURRENT session.
+
+Sister of agent-sessions(1): that one finds a session and opens it (resume/pickup),
+this one pulls the transcript out as text, to paste into the context of an agent
+that is already running (for example opencode/Claude in another directory),
+without switching panes.
+
+  agent-session-ctx <id|prefix|query> [flags]
+
+  --list                 only find candidates, do not print a whole transcript
+  --full                 do not truncate assistant text
+  --tail N               last N entries instead of the whole transcript
+  --user-only            user turns only (what was asked)
+  --no-tools             no tool lines
+  --thinking             include reasoning/thinking
+  --max-chars N          hard output budget, default 40000
+  --text-limit N         cut for one assistant text, default 1200
+  --from YYYY-MM-DD      entries not earlier than the date
+  --out FILE             write to a file, not stdout
+  --cwd DIR              where to look for claude transcripts (default: all projects)
+
+Sources: claude JSONL (~/.claude/projects/**), opencode sqlite
+(~/.local/share/opencode/opencode.db). Cursor/mimo are not supported.
+"""
+import argparse
+import glob
+import json
+import os
+import re
+import sqlite3
+import sys
+from datetime import datetime, timezone
+
+HOME = os.path.expanduser("~")
+CLAUDE_PROJECTS = os.path.join(HOME, ".claude", "projects")
+OPENCODE_DB = os.path.join(HOME, ".local", "share", "opencode", "opencode.db")
+
+TOOL_KEYS = ("command", "file_path", "path", "pattern", "query", "url", "description", "prompt", "notebook_path")
+
+
+def ts_iso(ms_or_iso):
+    if ms_or_iso is None:
+        return ""
+    if isinstance(ms_or_iso, (int, float)):
+        return datetime.fromtimestamp(ms_or_iso / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M")
+    s = str(ms_or_iso)
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        return s[:16]
+
+
+# ---------------------------------------------------------------- claude jsonl
+
+def claude_files(cwd=None):
+    if cwd:
+        slug = cwd.replace("/", "-")
+        return glob.glob(os.path.join(CLAUDE_PROJECTS, slug, "*.jsonl"))
+    return glob.glob(os.path.join(CLAUDE_PROJECTS, "*", "*.jsonl"))
+
+
+def parse_claude_file(path):
+    """-> (meta, entries) where entries: [{role, ts, text, tools:[str], think},"""
+    sid = os.path.basename(path)[:-6]
+    entries = []
+    first_ts = last_ts = None
+    cwd = None
+    for line in open(path, errors="ignore"):
+        try:
+            d = json.loads(line)
+        except Exception:
+            continue
+        if cwd is None and d.get("cwd"):
+            cwd = d["cwd"]
+        t = d.get("timestamp")
+        if t:
+            first_ts = first_ts or t
+            last_ts = t or last_ts
+        typ = d.get("type")
+        if typ not in ("user", "assistant"):
+            continue
+        msg = d.get("message") or {}
+        c = msg.get("content")
+        parts = c if isinstance(c, list) else [{"type": "text", "text": c or ""}]
+        text, tools, think, results = [], [], [], 0
+        for p in parts:
+            if not isinstance(p, dict):
+                continue
+            pt = p.get("type")
+            if pt == "text":
+                text.append(p.get("text") or "")
+            elif pt == "thinking":
+                think.append(p.get("thinking") or "")
+            elif pt == "tool_use":
+                name = p.get("name") or "tool"
+                inp = p.get("input") or {}
+                hint = ""
+                for k in TOOL_KEYS:
+                    v = inp.get(k)
+                    if isinstance(v, str) and v.strip():
+                        hint = v.strip().replace("\n", " ")
+                        break
+                if not hint and inp:
+                    hint = json.dumps(inp, ensure_ascii=False)
+                tools.append(f"{name}: {hint[:180]}")
+            elif pt == "tool_result":
+                results += 1
+        txt = "\n".join(x for x in text if x.strip())
+        if not txt and not tools and not think:
+            if results:
+                continue
+            continue
+        entries.append({
+            "role": typ,
+            "ts": t,
+            "text": txt,
+            "tools": tools,
+            "think": "\n".join(think),
+            "tool_results": results,
+        })
+    meta = {"id": sid, "agent": "claude", "cwd": cwd or "?", "source": path,
+            "first": ts_iso(first_ts), "last": ts_iso(last_ts), "records": len(entries)}
+    return meta, entries
+
+
+# ------------------------------------------------------------- opencode sqlite
+
+def opencode_sessions():
+    if not os.path.exists(OPENCODE_DB):
+        return []
+    con = sqlite3.connect(f"file:{OPENCODE_DB}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        return [dict(r) for r in con.execute(
+            "select id, title, directory, time_created, time_updated from session_v2 order by time_updated desc")]
+    except sqlite3.Error:
+        return []
+    finally:
+        con.close()
+
+
+def parse_opencode_session(sid):
+    con = sqlite3.connect(f"file:{OPENCODE_DB}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        row = con.execute("select * from session_v2 where id=?", (sid,)).fetchone()
+        if not row:
+            return None
+        rows = con.execute(
+            "select seq, type, data, time_created from session_message where session_id=? order by seq", (sid,)
+        ).fetchall()
+    finally:
+        con.close()
+    entries = []
+    for r in rows:
+        if r["type"] not in ("user", "assistant"):
+            continue
+        try:
+            d = json.loads(r["data"])
+        except Exception:
+            continue
+        created = (d.get("time") or {}).get("created") or r["time_created"]
+        if r["type"] == "user":
+            txt = d.get("text") or ""
+            entries.append({"role": "user", "ts": ts_iso(created), "text": txt, "tools": [], "think": ""})
+            continue
+        text, tools, think = [], [], []
+        for p in d.get("content") or []:
+            if not isinstance(p, dict):
+                continue
+            pt = p.get("type")
+            if pt == "text":
+                text.append(p.get("text") or "")
+            elif pt == "reasoning":
+                think.append(p.get("text") or "")
+            elif pt == "tool":
+                name = p.get("name") or "tool"
+                st = p.get("state") or {}
+                inp = st.get("input") or {}
+                hint = ""
+                for k in TOOL_KEYS:
+                    v = inp.get(k)
+                    if isinstance(v, str) and v.strip():
+                        hint = v.strip().replace("\n", " ")
+                        break
+                if not hint and inp:
+                    hint = json.dumps(inp, ensure_ascii=False)
+                tools.append(f"{name}: {hint[:180]}")
+        entries.append({"role": "assistant", "ts": ts_iso(created),
+                        "text": "\n".join(x for x in text if x.strip()),
+                        "tools": tools, "think": "\n".join(think)})
+    meta = {"id": sid, "agent": "opencode", "cwd": row["directory"] or "?",
+            "source": OPENCODE_DB, "first": ts_iso(row["time_created"]),
+            "last": ts_iso(row["time_updated"]),
+            "records": len(entries), "title": row["title"] or ""}
+    return meta, entries
+
+
+# ------------------------------------------------------------------- discovery
+
+def find_session(want):
+    """id or prefix -> (meta, entries); otherwise a substring search by title."""
+    if re.fullmatch(r"[0-9a-f-]{6,36}|ses_[A-Za-z0-9]+", want):
+        hits = [p for p in claude_files() if os.path.basename(p).startswith(want)]
+        if len(hits) == 1:
+            return parse_claude_file(hits[0])
+        if len(hits) > 1:
+            raise SystemExit("several claude sessions match: " + ", ".join(os.path.basename(h)[:8] for h in hits))
+        if want.startswith("ses_"):
+            got = parse_opencode_session(want)
+            if got:
+                return got
+        oc = [s for s in opencode_sessions() if s["id"].startswith(want)]
+        if len(oc) == 1:
+            return parse_opencode_session(oc[0]["id"])
+    raise SystemExit(f"session not found: {want} (see agent-sessions list / --list)")
+
+
+def search(query):
+    q = query.lower()
+    found = []
+    for p in claude_files():
+        meta, entries = parse_claude_file(p)
+        title = next((e["text"] for e in entries if e["role"] == "user" and e["text"].strip()), "")
+        blob = (title + " " + meta["cwd"]).lower()
+        if q in blob:
+            found.append((meta, title))
+    for s in opencode_sessions():
+        blob = ((s.get("title") or "") + " " + (s.get("directory") or "")).lower()
+        if q in blob:
+            meta = {"id": s["id"], "agent": "opencode", "cwd": s["directory"], "source": OPENCODE_DB,
+                    "first": ts_iso(s["time_created"]), "last": ts_iso(s["time_updated"]), "records": 0,
+                    "title": s.get("title") or ""}
+            found.append((meta, s.get("title") or ""))
+    return found
+
+
+# -------------------------------------------------------------------- rendering
+
+def render(meta, entries, args):
+    out = []
+    head = [f"# session {meta['id']}",
+            f"agent: {meta.get('agent')}  directory: {meta.get('cwd')}",
+            f"time: {meta.get('first')} -> {meta.get('last')} (UTC), entries: {meta['records']}"]
+    if meta.get("title"):
+        head.insert(2, f"title: {meta['title']}")
+    head.append(f"source: {meta.get('source')}")
+    out.append("\n".join(head))
+
+    rows = entries
+    if args.user_only:
+        rows = [e for e in rows if e["role"] == "user"]
+    if args.tail:
+        rows = rows[-args.tail:]
+    if args.from_date:
+        rows = [e for e in rows if (e["ts"] or "") >= args.from_date]
+
+    per_user = 0
+    for e in rows:
+        who = "USER" if e["role"] == "user" else "assistant"
+        block = [f"\n## [{e['ts']}] {who}"]
+        txt = e["text"]
+        if txt and e["role"] == "assistant" and not args.full:
+            if len(txt) > args.text_limit:
+                txt = txt[: args.text_limit] + f" …[+{len(e['text']) - args.text_limit} chars]"
+        if txt:
+            block.append(txt)
+        if args.thinking and e.get("think"):
+            block.append("[thinking] " + e["think"][: args.text_limit])
+        if not args.no_tools and e.get("tools"):
+            block.append("[tools] " + " | ".join(e["tools"]))
+        out.append("\n".join(block))
+        per_user += 1
+
+    body = "\n".join(out)
+    if len(body) > args.max_chars:
+        body = body[: args.max_chars] + f"\n\n...truncated at --max-chars {args.max_chars}; see --tail / --user-only / --out"
+    return body
+
+
+def main():
+    ap = argparse.ArgumentParser(add_help=True, description="agent session transcript as context text")
+    ap.add_argument("target", nargs="?", help="id, id prefix or title substring")
+    ap.add_argument("--list", action="store_true", help="only find candidates")
+    ap.add_argument("--full", action="store_true")
+    ap.add_argument("--tail", type=int, default=0)
+    ap.add_argument("--user-only", action="store_true")
+    ap.add_argument("--no-tools", action="store_true")
+    ap.add_argument("--thinking", action="store_true")
+    ap.add_argument("--max-chars", type=int, default=40000)
+    ap.add_argument("--text-limit", type=int, default=1200)
+    ap.add_argument("--from", dest="from_date", default="")
+    ap.add_argument("--out", default="")
+    ap.add_argument("--cwd", default="")
+    args = ap.parse_args()
+
+    if not args.target:
+        ap.print_help()
+        return 2
+
+    meta_entries = find_session(args.target)
+    meta, entries = meta_entries
+    text = render(meta, entries, args)
+    if args.out:
+        with open(os.path.expanduser(args.out), "w") as f:
+            f.write(text + "\n")
+        print(f"{len(text)} chars -> {args.out}")
+    else:
+        sys.stdout.write(text + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

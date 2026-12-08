@@ -5,11 +5,13 @@
 #   agent-sessions.sh resume <id|number>      continue a session (full transcript)
 #   agent-sessions.sh resume <id> --print     only show the command
 #   agent-sessions.sh brief <id>              digest of any readable transcript
-#   agent-sessions.sh pickup <id|number> [--agent|--kind claude|cursor|opencode|mimo] [--print]
+#   agent-sessions.sh pickup <id|number> [--agent|--kind claude|cursor|opencode|mimo|grok|codex] [--print]
 #                                            new session with a digest instead of resume;
 #                                            source is jsonl/sqlite by shape, not by label;
 #                                            --agent — where to open the new session;
 #                                            --print — only the prompt, no exec
+#   agent-sessions.sh ctx <id|number> [flags] transcript as text, to paste into the context
+#                                            of an already open session (see agent-session-ctx)
 set -uo pipefail
 . "$(dirname "$(readlink -f "$0")")/lib/compat.sh" || exit 1
 
@@ -48,7 +50,7 @@ agent-sessions list [query] [flags]
                     --on <d> — exactly that day. The date can be in any form that
                     date -d understands: 2026-09-04, "last friday", "3 days ago"
       --host H      only from this machine
-      --agent A     claude | cursor | opencode | mimo
+      --agent A     claude | cursor | opencode | mimo | grok | codex
       --all         no limit and no pages
 EOF
 }
@@ -269,7 +271,7 @@ cmd_resume() {
   [ -d "$target" ] || echo "warning: directory $target does not exist on this machine" >&2
   # history-sync warning only for Claude jsonl; sqlite/cursor stay local
   case "$agent" in
-    cursor|opencode|mimo|codex) ;;
+    cursor|opencode|mimo|codex|grok) ;;
     *)
       if [ ! -f "$(transcript_of "$target" "$id")" ]; then
         echo "warning: no history for this session here — transcript sync has not run yet (bin/history-sync.sh)" >&2
@@ -282,6 +284,8 @@ cmd_resume() {
     cursor)   resume_cmd="cursor-agent --resume $id" ;;
     opencode) resume_cmd="opencode --session $id" ;;
     mimo)     resume_cmd="mimo --session $id" ;;
+    grok)     resume_cmd="grok --resume $id" ;;
+    codex)    resume_cmd="codex resume $id" ;;
     *)        resume_cmd="claude --resume $id" ;;
   esac
 
@@ -293,6 +297,8 @@ cmd_resume() {
       cursor)   exec cursor-agent --resume "$id" ;;
       opencode) exec opencode --session "$id" ;;
       mimo)     exec mimo --session "$id" ;;
+      grok)     exec grok --resume "$id" ;;
+      codex)    exec codex resume "$id" ;;
       *)        exec claude --resume "$id" ;;
     esac
   fi
@@ -308,7 +314,7 @@ cursor_agent_bin() {
 
 usage_pickup() {
   cat <<'EOF'
-agent-sessions pickup <number|id> [--agent|--kind claude|cursor|opencode|mimo] [--print]
+agent-sessions pickup <number|id> [--agent|--kind claude|cursor|opencode|mimo|grok|codex] [--print]
 
   new session with a brief digest instead of a full resume
   (source — any readable transcript: jsonl or sqlite; does not refuse by kind)
@@ -327,8 +333,8 @@ cmd_pickup() {
       --agent|--kind)
         into="${2:-}"
         case "$into" in
-          claude|cursor|opencode|mimo) ;;
-          *) echo "--agent/--kind needs claude|cursor|opencode|mimo" >&2; usage_pickup >&2; exit 2 ;;
+          claude|cursor|opencode|mimo|grok|codex) ;;
+          *) echo "--agent/--kind needs claude|cursor|opencode|mimo|grok|codex" >&2; usage_pickup >&2; exit 2 ;;
         esac
         shift 2 ;;
       --print) print=1; shift ;;
@@ -350,6 +356,7 @@ cmd_pickup() {
   if [ -z "$tr_hint" ]; then
     case "$agent" in
       cursor)   tr_hint="~/.cursor/projects/*/agent-transcripts/${id}/${id}.jsonl" ;;
+      grok)     tr_hint="~/.grok/agent-host/projects/*/agent-transcripts/${id}/${id}.jsonl" ;;
       opencode) tr_hint="sqlite:~/.local/share/opencode/opencode.db#$id" ;;
       mimo)     tr_hint="sqlite:~/.local/share/mimocode/mimocode.db#$id" ;;
       *)        tr_hint="~/.claude/projects/*/${id}.jsonl" ;;
@@ -376,8 +383,13 @@ Briefly summarize what was done and what is next, and continue from there. Do no
       exec opencode --prompt "$prompt"
       ;;
     mimo)
-      # `mimo run` is a headless one-shot (like `opencode run`); pickup needs the TUI with an initial prompt.
-      exec mimo --prompt "$prompt"
+      exec mimo run -- "$prompt"
+      ;;
+    grok)
+      exec grok "$prompt"
+      ;;
+    codex)
+      exec codex "$prompt"
       ;;
     *)
       exec claude "$prompt"
@@ -385,11 +397,20 @@ Briefly summarize what was done and what is next, and continue from there. Do no
   esac
 }
 
+# ctx is not about opening a session but about reading one: the transcript as text,
+# to feed into the context of an agent that already works in another directory.
+cmd_ctx() {
+  local tool="$BIN_DIR/agent-session-ctx"
+  [ -x "$tool" ] || { echo "missing $tool — update agent-sync (agent-sync.sh install)" >&2; exit 1; }
+  exec "$tool" "$@"
+}
+
 case "${1:-list}" in
   list)   shift 2>/dev/null; cmd_list "$@" ;;
   resume) shift; cmd_resume "$@" ;;
   brief)  shift; cmd_brief  "$@" ;;
   pickup) shift; cmd_pickup "$@" ;;
-  *) echo "commands: list [query] [flags] | resume <number|id> [--print] | brief <id> | pickup <number|id> [--agent|--kind …] [--print]" >&2
+  ctx)    shift; cmd_ctx "$@" ;;
+  *) echo "commands: list [query] [flags] | resume <number|id> [--print] | brief <id> | pickup <number|id> [--agent|--kind …] [--print] | ctx <number|id> [flags]" >&2
      echo >&2; usage_list >&2; exit 2 ;;
 esac

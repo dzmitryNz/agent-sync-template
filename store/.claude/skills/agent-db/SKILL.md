@@ -86,6 +86,8 @@ Do not connect to databases on its own initiative.
 On self-assignment the agent gives its workspace the right label itself — the user does not need to
 rename it by hand:
 
+First run `~/.claude/hooks/herdr-role-label.sh DB`. `tab:DB` = this pane is not the first one in its space (a role tab in a task space): the helper named the tab, the hook keeps `DB · <branch>` there; do **not** rename the workspace, its label belongs to the PM pane `<ws>:p1`. `space` = rename the workspace as below. `skip` = no herdr, skip the step.
+
 ```bash
 herdr-spaces me          # current label
 herdr-spaces list                              # is there already another space with label "DB"

@@ -8,9 +8,9 @@
 #   ssh-down   the host does not answer over ssh (off / not in the tailnet / no key) — and the tailcat fallback failed too
 #   herdr-down ssh works, the herdr server does not answer
 #   local      $host is this machine (hostname matched); ssh was not tried
-# On ssh-auth/ssh-down we try the fallback via tailcat (see ~/.config/herdr-hosts.conf,
-# ~/.agent-sync/systemd/tailcat-serve.service, agent-sync README "Cross-host SSH via
-# tailcat") — if the host has an address there. ok/busy/no-space through the fallback are marked "(tailcat)".
+# The first channel is tailcat (see ~/.config/herdr-hosts.conf, ~/.agent-sync/systemd/tailcat-serve.service,
+# agent-sync README "Cross-host SSH via tailcat"), if the host has an address there. On ssh-auth/ssh-down
+# over tailcat we fall back to plain (Tailscale) SSH. ok/busy/no-space through tailcat are marked "(tailcat)".
 set -u
 for _compat in "$(dirname "$(readlink -f "$0")")/../../../bin/lib/compat.sh" "${SYNC_HOME:-$HOME/.agent-sync}/bin/lib/compat.sh"; do [ -f "$_compat" ] && { . "$_compat" || exit 1; break; }; done
 CACHE=${HERDR_HOSTS_CACHE:-$HOME/.cache/herdr-hosts}
@@ -27,7 +27,7 @@ user=${user:-$USER}
 P='[ -d /run/user/$(id -u) ] && export XDG_RUNTIME_DIR=/run/user/$(id -u); PATH=$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH; herdr'
 
 # classify OUT RC WHO — prints STATUS\tdetails and returns a code (0/5/6 — final success/busy;
-# 2/3/4 — failure, for 2 and 3 the caller may try the tailcat fallback)
+# 2/3/4 — failure, for 2 and 3 the caller may try the next channel)
 classify() {
   local out=$1 rc=$2 who=$3
   if grep -q 'login.tailscale.com' <<<"$out"; then printf 'ssh-auth\t%s: %s\n' "$who" "$(grep -o 'https://[^ ]*' <<<"$out" | head -1)"; return 2; fi
@@ -42,20 +42,18 @@ classify() {
   printf 'busy\t%s %s\n' "$who" "$(tr '\n' ' ' <<<"$st")"; return 6
 }
 
+addr=$(sed -n "s/^$host=//p" "$HOME/.config/herdr-hosts.conf" 2>/dev/null | head -1)
+tc="$HOME/.local/bin/tailcat"
+if [ -n "$addr" ] && [ -x "$tc" ]; then
+  out2=$(timeout 25 ssh -o BatchMode=yes -o ConnectTimeout=10 \
+    -o StrictHostKeyChecking=accept-new \
+    -o UserKnownHostsFile="$HOME/.config/tailcat/known_hosts" \
+    -o ProxyCommand="$tc $addr 22" \
+    "$user@$host-tc" "$P workspace list" 2>&1); rc2=$?
+  res2=$(classify "$out2" "$rc2" "$user@$host (tailcat)"); code2=$?
+  if [ $code2 -ne 2 ] && [ $code2 -ne 3 ]; then printf '%s\n' "$res2"; exit $code2; fi
+fi
+
 out=$(timeout 20 ssh -o BatchMode=yes -o ConnectTimeout=5 "$user@$host" "$P workspace list" 2>&1); rc=$?
 res=$(classify "$out" "$rc" "$user@$host"); code=$?
-
-if [ $code -eq 2 ] || [ $code -eq 3 ]; then
-  addr=$(sed -n "s/^$host=//p" "$HOME/.config/herdr-hosts.conf" 2>/dev/null | head -1)
-  tc="$HOME/.local/bin/tailcat"
-  if [ -n "$addr" ] && [ -x "$tc" ]; then
-    out2=$(timeout 20 ssh -o BatchMode=yes -o ConnectTimeout=10 \
-      -o StrictHostKeyChecking=accept-new \
-      -o UserKnownHostsFile="$HOME/.config/tailcat/known_hosts" \
-      -o ProxyCommand="$tc $addr 22" \
-      "$user@$host-tc" "$P workspace list" 2>&1); rc2=$?
-    res2=$(classify "$out2" "$rc2" "$user@$host (tailcat)"); code2=$?
-    if [ $code2 -ne 2 ] && [ $code2 -ne 3 ]; then printf '%s\n' "$res2"; exit $code2; fi
-  fi
-fi
 printf '%s\n' "$res"; exit $code

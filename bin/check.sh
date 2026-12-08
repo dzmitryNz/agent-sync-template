@@ -22,6 +22,13 @@ echo "=== symlinks in place ==="
 for p in .claude/CLAUDE.md .claude/AGENTS.md .claude/settings.json; do
   if [ -L "$HOME/$p" ] && [ -e "$HOME/$p" ]; then echo "ok     $p"; else echo "BROKEN $p"; fi
 done
+for p in .cursor/hooks.json .codex/hooks.json .grok/hooks; do
+  if [ -L "$HOME/$p" ]; then
+    if [ -e "$HOME/$p" ]; then echo "ok     $p"; else echo "BROKEN $p"; fi
+  else
+    echo "skip   $p (opt-in, not linked)"
+  fi
+done
 n=0; bad=0
 if [ -d "$HOME/.claude/projects" ]; then
   for d in "$HOME"/.claude/projects/*/memory; do

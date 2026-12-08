@@ -1,0 +1,130 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "new",
+        "hooks": [
+          {
+            "command": "$HOME/.agent-sync/bin/grok-plan-resume.sh",
+            "timeout": 10,
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "AGENT=grok $HOME/.agent-sync/bin/session-record.sh",
+            "type": "command"
+          },
+          {
+            "command": "HERDR_META_SOURCE=grok-hook HERDR_META_AGENT=grok $HOME/.claude/hooks/herdr-pane-meta.sh",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "command": "$HOME/.agent-sync/bin/geo-guard.sh",
+            "failClosed": true,
+            "timeout": 20,
+            "type": "command"
+          },
+          {
+            "command": "AGENT=grok $HOME/.agent-sync/bin/session-record.sh",
+            "type": "command"
+          },
+          {
+            "command": "AGENT=grok $HOME/.agent-sync/bin/awake-hook.sh",
+            "type": "command"
+          },
+          {
+            "command": "HERDR_META_SOURCE=grok-hook HERDR_META_AGENT=grok $HOME/.claude/hooks/herdr-pane-meta.sh",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "command": "AGENT=grok $HOME/.agent-sync/bin/session-record.sh",
+            "type": "command"
+          },
+          {
+            "command": "AGENT=grok $HOME/.agent-sync/bin/awake-hook.sh",
+            "type": "command"
+          },
+          {
+            "command": "HERDR_META_SOURCE=grok-hook HERDR_META_AGENT=grok $HOME/.claude/hooks/herdr-pane-meta.sh",
+            "timeout": 30,
+            "type": "command"
+          },
+          {
+            "command": "$HOME/.claude/hooks/telegram-bridge-stop.sh",
+            "timeout": 120,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "command": "HERDR_META_SOURCE=grok-hook HERDR_META_AGENT=grok $HOME/.claude/hooks/herdr-pane-meta.sh",
+            "timeout": 30,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "command": "AGENT=grok $HOME/.agent-sync/bin/session-record.sh",
+            "type": "command"
+          },
+          {
+            "command": "AGENT=grok $HOME/.agent-sync/bin/awake-hook.sh",
+            "type": "command"
+          },
+          {
+            "command": "HERDR_META_SOURCE=grok-hook HERDR_META_AGENT=grok $HOME/.claude/hooks/herdr-pane-meta.sh",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "command": "HERDR_META_SOURCE=grok-hook HERDR_META_AGENT=grok $HOME/.claude/hooks/herdr-pane-meta.sh",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "command": "HERDR_META_SOURCE=grok-hook HERDR_META_AGENT=grok $HOME/.claude/hooks/herdr-pane-meta.sh",
+            "type": "command"
+          },
+          {
+            "command": "AGENT=grok $HOME/.agent-sync/bin/awake-hook.sh",
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,24 +1,29 @@
 ---
 name: agent-review
-description: "Inter-agent review protocol: how to send a PR for review to a standing agent in herdr space \"Review Cursor\" / \"Review Claude\" (including from another host) and what the reviewer itself does. Use when an agent needs a code review from another session, when a review request arrives from another agent (a message starting with [REVIEW REQUEST]), or when the user asks to review someone else's changes as the reviewer agent. Triggers: request a review, send for review, REVIEW REQUEST, review a PR, I am the reviewer agent."
+description: "Inter-agent review protocol: how to send a PR for review to a standing agent in herdr space \"Review DeepSeek\" / \"Review Claude\" (including from another host) and what the reviewer itself does. Use when an agent needs a code review from another session, when a review request arrives from another agent (a message starting with [REVIEW REQUEST]), or when the user asks to review someone else's changes as the reviewer agent. Triggers: request a review, send for review, REVIEW REQUEST, review a PR, I am the reviewer agent."
 ---
 
 # Review between agents
 
-The reviewer is a standing agent in herdr space **Review Cursor** or **Review Claude**
-(by agent type). Requests also come from other hosts, so the unit of review is an
+The reviewer is a standing agent in herdr space **Review Claude** or, optionally, **Review DeepSeek**
+(an opencode agent on a cheap model; by agent type). Intermediate rounds (the first one and repeats
+after fixes) may go to Review DeepSeek when it exists and is idle; the final round always goes to
+Review Claude. Requests also come from other hosts, so the unit of review is an
 **open PR**: the reviewer has no local paths and no uncommitted changes.
 
 ## Role host
 
 The role has no permanent host. The requester looks for it on its own machine:
-`herdr-spaces list`, a space with label `Review Cursor` / `Review Cursor N` /
-`Review Claude` / `Review Claude N` and `agent_status: idle`.
+`herdr-spaces list`, a space with label `Review DeepSeek` / `Review Claude` (or the same with ` N`)
+and `agent_status: idle`.
 
 Take an agent on **another host** only if the user named the host (in chat or in the
 `Hosts:` field of a PM request). If the role is not present locally and no host is
-named, do not search other machines; tell the user which space to add
-(use a space that already exists; do not create one unless the user asked).
+named, check the other hosts before asking: for each host in `ls ~/.agent-sync/sessions/` except
+`hostname`, run `~/.claude/hooks/herdr-host-ping.sh <host> "<label>"` (the cache may be stale);
+take the first one with exit 0 and send there without asking; name the host in one line. Ask the user
+which space to add only when no host has one (use a space that already exists; do not create one
+unless the user asked).
 
 **Status of a named host** comes from a cache that the systemd timer
 `herdr-host-ping.timer` refreshes every 5 minutes (no ssh or tokens spent on it):
@@ -28,9 +33,9 @@ cat ~/.cache/herdr-hosts/<host>.status     # <UTC time>\t<STATUS>\t<details>
 ```
 
 `STATUS`: ok | busy | no-space | ssh-auth | ssh-down | herdr-down. Busyness of a
-specific space is visible in the spaces field (`Review Cursor=idle`, `Review Claude=idle`).
+specific space is visible in the spaces field (`Review DeepSeek=idle`, `Review Claude=idle`).
 If the file is missing or older than 15 minutes, run once by hand
-`~/.claude/hooks/herdr-host-ping.sh <host> "Review Cursor"` (or `"Review Claude"`;
+`~/.claude/hooks/herdr-host-ping.sh <host> "Review Claude"` (or `"Review DeepSeek"`;
 exit code 0 = OK to send) and tell the user about the timer. `busy` — wait for idle.
 `ssh-auth` — Tailscale SSH asks for re-authorization via a link in the output: only the
 user can do this; tell them and stop. `ssh-down`/`herdr-down` — report to the user, do
@@ -63,14 +68,25 @@ The current session's model is stated in the system prompt ("You are powered by 
 A different model still runs this role. Name it in the confirmation line as `Model: <name from the system prompt>`. The id above is a preference, not a gate: do not stop, and do not ask for a model switch, only because the id differs.
 
 
-This role runs on Claude. A workspace labeled `Review Cursor` is only a label and a history bucket so the two families can be told apart. Do not perform the review in a Cursor pane, and do not send a `[REVIEW REQUEST]` there. Send it to an idle `Review Claude` pane. Other roles' Cursor model preferences, and the `~/.cache/agent-roles/any-model` flag, are in `AGENTS.md` ("Role models").
+This role runs on Claude. A workspace labeled `Review Cursor` is only a label and a history bucket so the two families can be told apart. Do not perform the review in a Cursor pane, and do not send a `[REVIEW REQUEST]` there. Send it to an idle `Review Claude` pane. Exception: space `Review DeepSeek`, see below. Other roles' Cursor model preferences, and the `~/.cache/agent-roles/any-model` flag, are in `AGENTS.md` ("Role models").
 
+
+**Exception: space Review DeepSeek (optional).** An opencode agent on a cheap model (for example
+`deepseek/deepseek-flash`, variant `max`) passes the check, but only for intermediate rounds; it
+writes `Model: <model name>` as the first line of every `[REVIEW RESULT]`. Start or restart that space
+(cwd `{{PROJECT_ROOT}}`; the role config denies edits, `.env` reads, commit/push and PR-posting `gh`
+commands):
+
+```bash
+herdr pane run <pane> 'export OPENCODE_CONFIG=$HOME/.claude/roles/opencode-review.json'
+herdr agent start review-deepseek --kind opencode --pane <pane> -- --standalone --auto
+```
 
 ## Self-assignment in an empty window
 
 If this skill is invoked on an agent in an **empty session** — no incoming
 `[REVIEW REQUEST]` in the prompt and no other current task in context (a fresh
-chat, just started in space Review Cursor / Review Claude) — this is the way to assign
+chat, just started in space Review DeepSeek / Review Claude) — this is the way to assign
 the agent as a reviewer: it confirms the role in one line and does nothing further
 until a `[REVIEW REQUEST]` arrives in this same pane. Do not look at other people's PRs
 and do not start a review on your own initiative.
@@ -87,7 +103,10 @@ not need to rename it by hand. The base name depends on the agent type:
 
 - **cursor-agent** (`CURSOR_AGENT=1` or `"agent":"cursor"` in `herdr pane list`)
   → `Review Cursor`
+- **opencode** (`"agent":"opencode"`) → `Review DeepSeek`
 - **claude** (otherwise, `"agent":"claude"`) → `Review Claude`
+
+First run `~/.claude/hooks/herdr-role-label.sh Review`. `tab:Review` = this pane is not the first one in its space (a role tab in a task space): the helper named the tab, the hook keeps `Review · <branch>` there; do **not** rename the workspace, its label belongs to the PM pane `<ws>:p1`. `space` = rename the workspace as below. `skip` = no herdr, skip the step.
 
 ```bash
 herdr-spaces me          # current label
@@ -114,28 +133,36 @@ role confirmation line.
 ## Where to find the reviewer
 
 Do not review yourself and do not spawn a subagent — the request goes to an idle
-`Review Claude` pane. A `Review Cursor` label is not a destination:
+`Review DeepSeek` pane (intermediate rounds, if the space exists) or `Review Claude` pane (final round).
+A `Review Cursor` label is not a destination:
 
 ```bash
-herdr-spaces list                      # label: "Review Cursor"|"Review Claude"|… N
+herdr-spaces list                      # label: "Review DeepSeek"|"Review Claude"|… N
 herdr pane list --workspace <id>          # pane with the agent (one per workspace)
 ~/.claude/hooks/herdr-handoff.sh <pane_id> agent-review "[REVIEW REQUEST] ..."   # no --wait: the answer arrives on its own
 ```
 
-**Always send through `herdr-handoff.sh`, never as three separate `agent prompt` calls.** The script does `/clear` → `/<skill>` → waits until the pane is quiet → sends the request → checks that the request is visible in the pane (one retry). Separate prompts lose the request: `--wait` returns before `/clear` or the skill load is really finished, and the request is swallowed. Exit 0 = the request is visible in the pane; exit 1 = tell the user, do not assume it arrived. `--no-clear` (first argument) continues a previous task in the same pane; a non-claude pane (Cursor, mimo) gets the request directly. Multi-line request: pass it on stdin (`<<'EOF'`). On another host run the same script over ssh with the `remote-agents` preamble (`XDG_RUNTIME_DIR` when `/run/user/<uid>` exists, `~/.local/bin` and Homebrew in PATH).
+**Always send through `herdr-handoff.sh`, never as three separate `agent prompt` calls.** The script does `/clear` → `/<skill>` → waits until the pane is quiet → sends the request → checks that the request is visible in the pane (one retry). Separate prompts lose the request: `--wait` returns before `/clear` or the skill load is really finished, and the request is swallowed. Exit 0 = the request is visible in the pane; exit 1 = tell the user, do not assume it arrived. `--no-clear` (first argument) continues a previous task in the same pane; a non-claude pane (opencode, Cursor, mimo) gets the request directly, so for those panes start the request with `Read ~/.claude/skills/agent-review/SKILL.md and follow the reviewer part.` Multi-line request: pass it on stdin (`<<'EOF'`). On another host run the same script over ssh with the `remote-agents` preamble (`XDG_RUNTIME_DIR` when `/run/user/<uid>` exists, `~/.local/bin` and Homebrew in PATH).
 
 **`/clear` before the request.** The executor does not need past reviews, yet each of its
 turns rereads them: a context over 150k is more than half of the weekly limit. The first two steps of the script apply only if `pane list` shows `"agent":"claude"` for the pane and the request
 does not continue a previous one in the same pane (re-review of the same PR after fixes).
 After `/clear` the role is assigned anew via `/agent-review`, not by the request tag. From
 another host — the same script over ssh. 
-**Several instances.** Spaces are found by label `Review Cursor`, `Review Cursor N`,
-`Review Claude`, `Review Claude N` (N ≥ 2); `herdr-spaces list` shows `agent_status` for
-each. Take an idle `Review Claude` pane. Do not send to `Review Cursor`: that label
-is history only. All `working` — do not send to a busy one (the
+**Several instances.** Spaces are found by label `Review DeepSeek`, `Review Claude`, each
+optionally with ` N` (N ≥ 2); `herdr-spaces list` shows `agent_status` for each. Take an idle one of
+the family the round needs (intermediate: DeepSeek, then Claude; final: Claude). Do not send to
+`Review Cursor`: that label is history only. All `working` — do not send to a busy one (the
 request would wedge into someone else's context): queue the request and send it when an
 instance becomes `idle`; several requests — one at a time, in dependency order.
 Do not create a new space or ask for one unless the user said so (use a space that already exists; do not create one unless the user asked).
+
+**Fallback when the preferred space is missing.** Do not stop to ask. Send the request to
+whichever reviewer space exists and is idle (intermediate: Review DeepSeek, then Review Claude;
+final: Review Claude). Sent to a space that is not the preferred one and it is not Review Claude:
+add one warning line to the user, e.g. "Warning: Review DeepSeek is missing, sent to Review Claude."
+Only Review Claude exists: send to it with no warning. No reviewer space at all: tell the user which
+space to add.
 
 The Review role is one for all repositories (there is no separate reviewer per service);
 there may be several space instances for parallelism. If the pane does not respond or the
@@ -147,7 +174,7 @@ yourself does not count as a second round.
 ```
 [REVIEW REQUEST]
 PR: https://github.com/{{PROJECT_GIT_ORG}}/<repo>/pull/861
-Task: ClickUp task-1          # or a plan, or "none"
+Plan: ~/.claude/plans/<plan>.md  # holds `## Task spec`; or "none"
 From: w7:p2                      # your own $HERDR_PANE_ID — where to send the result
 Focus: tax on cancelled bookings    # optional
 ```
@@ -160,8 +187,12 @@ Focus: tax on cancelled bookings    # optional
 - **Not ready before the local rounds.** Before the first `[REVIEW REQUEST]`, if the PR is
   already not draft (`gh pr view --json isDraft`), return it to draft:
   `gh pr ready <N> --undo` — and only then send the review.
-- **`Task`** — what to check behavior against. Without it the review is about the code,
-  not about whether this was what was asked.
+- **Claim check before the request.** The PR body, QA steps and nearby comments went
+  through the claim-check subagent after the last push (`agent-developer` step 7). Without
+  it, the most frequent finding (`style/pr-body-inaccurate`) costs a whole review round.
+- **`Plan`** — what to check behavior against (its `## Task spec`). Without it the review is
+  about the code, not about whether this was what was asked. The reviewer does not open
+  ClickUp (the Review session has no ClickUp MCP): no spec in the plan — ask the requester.
 - **`From`** — your own `$HERDR_PANE_ID`. Without it the reviewer does not know where to
   return the verdict: the result lands in its own chat and stays there.
 - The reviewer does not write PR comments — only to the agent in chat. Only the user can
@@ -189,11 +220,14 @@ instead of `herdr pane read` (the block from `[… RESULT]`).
    Write the level explicitly every time: without it the skill takes the last one typed.
 4. Reading files — via subagents (`Explore`, `model: haiku` for "where does it live").
    The sender clears the context via `/clear` before the request (see "Where to find the reviewer").
-5. Beyond the skill, check: reconciliation with `Task` (is the scope cut), tests (do they
+5. Beyond the skill, check: reconciliation with the plan's `## Task spec` (is the scope cut), tests (do they
    exist and cover the behavior — from the diff, not by running), stale comments next to
    the change (update comments next to the change), the PR body per template and an
-   untouched `docs/qa-checklist.md` (the PR body follows the repo template). Plus three pitfalls that `/code-review`
+   untouched `docs/qa-checklist.md` (the PR body follows the repo template). Plus pitfalls that `/code-review`
    regularly misses and that people and the bot catch in PRs:
+   - frontend PRs: `rg -n "<(table|dl|h[1-4]|ul|button)[ >]"` over the added lines and a list of new
+     `.css` files; a hit is `style/not-ready-components` unless no ready component exists (use the
+     project's reference screens for comparison);
    - external HTTP calls (fetch/axios) without timeout — especially on the shutdown path;
    - check every claim in the PR body and QA steps against the diff — the most frequent
      finding (the PR body must match the final diff);
@@ -210,6 +244,18 @@ instead of `herdr pane read` (the block from `[… RESULT]`).
    no need to idle waiting for it. If a green run is needed for the verdict and QA has not
    answered yet — hand over the review with a note "did not run tests, sent to QA", rather
    than running `npm test` yourself.
+7. **Delete the review worktree before sending the answer.** When the review is finished and
+   the text of `[REVIEW RESULT]` is ready, remove the worktree from step 1 first, then send:
+   `cd <primary clone> && git worktree remove <path>` (one call, no loop). The `cd` moves the
+   shell out of the directory being deleted; without it the next call (the `herdr-pane-send.sh`
+   with the result) fails with "Working directory ... no longer exists". Never add `--force`
+   and never chain a fallback (`|| git worktree remove --force ...`): settings deny any
+   command containing `worktree remove --force`/`-f`, so the whole command is rejected,
+   including the plain remove. Only the worktree you created yourself (`review-<n>`), never
+   the author's. Do not remove it while a `[QA REQUEST]` still reads from it. If removal fails
+   (untracked `node_modules`/`logs/`, a pnpm `packageManager` line), send the result anyway
+   and add the line `Worktree left: <path>` so the requester or the user can clean it. A leftover review
+   worktree is never a reason to delay the verdict. The branch and the PR are untouched.
 
 ## Answer
 
@@ -225,12 +271,13 @@ Fix before merge
 Minor
 3. ...
 
-Checked: task matched | read tests via diff, run in QA (17/17) | migrations not checked — none in diff
+Checked: task matched | read tests via diff, run in QA (17/17)
+Not verified: migrations (none in diff) | callers in other repos | or "none"
 ```
 
 Verdict on the first line. Each finding is an input that breaks: "may be null" without a
-scenario will be dismissed by the author. The "Checked" section lists the
-unchecked too, silence reads as "everything checked". Mark a disputable finding as disputable.
+scenario will be dismissed by the author. `Not verified` is required:
+silence reads as "everything checked". Mark a disputable finding as disputable.
 
 Every finding begins with a key `[<category>/<key>]` from `review-keys.md` next to the
 skill. `/pr-review-retro` finds repeats across PRs by the keys, so take an existing key
@@ -289,7 +336,7 @@ do not skip the second round.
   takes it out of draft after `ok`/`minor-only`.
 - Make no edits: the author fixes, otherwise two agents write into one worktree
   (work in a worktree, not the shared checkout).
-- On scope — in one direction only: whether it was **cut** relative to `Task`. Expanded
+- On scope — in one direction only: whether it was **cut** relative to `## Task spec`. Expanded
   scope is not a finding: "move it to a separate PR", "this is off-topic", "CLAUDE.md is
   here as a rider" — do not write these, the author may have done it at the user's request,
   which the reviewer cannot see (do not split one finding into scope nits). If it is unclear why

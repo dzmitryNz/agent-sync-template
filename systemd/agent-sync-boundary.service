@@ -5,6 +5,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 # Login: fetch what was done on another machine
 ExecStart=%h/.agent-sync/bin/agent-sync.sh pull
 ExecStart=%h/.agent-sync/bin/history-sync.sh

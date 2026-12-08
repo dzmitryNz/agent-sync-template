@@ -8,6 +8,7 @@ PASS=0; FAIL=0
 
 # Isolation from user settings: own git identity and no ~/.gitconfig
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+unset XDG_CACHE_HOME HERDR_NOTIFY_ENV HERDR_OBSERVER_STATE
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 
@@ -629,6 +630,132 @@ t_model_conflict_resolved() {
     sh -c "git --git-dir='$REMOTE' show HEAD:store/.claude/settings.json | grep -q '\"a\": 10'"
 }
 
+# --- journals (plans, do-later) are edited on two machines: both sides stay ----
+journal_conflict() { # journal_conflict <conf line> <path under $HOME>
+  local rel="$2"
+  mkdir -p "$(dirname "$HOME/$rel")"
+  printf '# journal\n- base\n' > "$HOME/$rel"
+  conf "$1"
+  "$SCRIPT" install --remote "$REMOTE" >/dev/null 2>&1
+  "$SCRIPT" push >/dev/null 2>&1
+
+  second_machine
+  printf -- '- their line\n' >> "$TMP/other/store/$rel"
+  git -C "$TMP/other" commit -qam "their line"
+  git -C "$TMP/other" push -q origin HEAD
+  printf -- '- my line\n' >> "$HOME/$rel"
+
+  "$SCRIPT" sync >/dev/null 2>&1
+
+  check "rebase is not stuck" test ! -d "$SYNC_HOME/.git/rebase-merge"
+  check "my line is in place" grep -q 'my line' "$HOME/$rel"
+  check "their line arrived" grep -q 'their line' "$HOME/$rel"
+  check "no conflict markers" sh -c "! grep -q '^<<<<<<<' '$HOME/$rel'"
+  check "the merged file reached the server" \
+    sh -c "git --git-dir='$REMOTE' show 'HEAD:store/$rel' | grep -q 'my line'"
+  check "no failure counter" test ! -f "$HOME/.cache/agent-sync/sync-fails"
+}
+t_plan_conflict_union()     { journal_conflict '.claude/plans' '.claude/plans/task.md'; }
+t_do_later_conflict_union() { journal_conflict '.claude/do-later.md' '.claude/do-later.md'; }
+
+# --- sessions/: another host's file is the server version, this host's is mine --
+t_sessions_conflict() {
+  local me; me="$(hostname -s)"
+  printf 'x\n' > "$HOME/.cfg"
+  conf '.cfg'
+  "$SCRIPT" install --remote "$REMOTE" >/dev/null 2>&1
+  mkdir -p "$SYNC_HOME/sessions/otherhost" "$SYNC_HOME/sessions/$me"
+  printf '{"v":0}\n' > "$SYNC_HOME/sessions/otherhost/a.json"
+  printf '{"v":0}\n' > "$SYNC_HOME/sessions/$me/b.json"
+  "$SCRIPT" push >/dev/null 2>&1
+
+  second_machine
+  printf '{"v":"theirs"}\n' > "$TMP/other/sessions/otherhost/a.json"
+  printf '{"v":"theirs"}\n' > "$TMP/other/sessions/$me/b.json"
+  git -C "$TMP/other" commit -qam "their sessions"
+  git -C "$TMP/other" push -q origin HEAD
+  printf '{"v":"mine"}\n' > "$SYNC_HOME/sessions/otherhost/a.json"
+  printf '{"v":"mine"}\n' > "$SYNC_HOME/sessions/$me/b.json"
+
+  "$SCRIPT" sync >/dev/null 2>&1
+
+  check "rebase is not stuck" test ! -d "$SYNC_HOME/.git/rebase-merge"
+  check "other host: server version" grep -q theirs "$SYNC_HOME/sessions/otherhost/a.json"
+  check "this host: my version" grep -q mine "$SYNC_HOME/sessions/$me/b.json"
+  check "pushed" \
+    sh -c "git --git-dir='$REMOTE' show 'HEAD:sessions/$me/b.json' | grep -q mine"
+}
+
+# --- cache untracked on the server: the files stay on this machine -----------
+cache_untracked_upstream() { # cache_untracked_upstream <local-edit: yes|no>
+  local c="store/.claude/skills/synced" f="$SYNC_HOME/store/.claude/skills/synced/org/manifest.json"
+  printf 'x\n' > "$HOME/.cfg"
+  conf '.cfg'
+  "$SCRIPT" install --remote "$REMOTE" >/dev/null 2>&1
+  mkdir -p "$(dirname "$f")"; printf 'v0\n' > "$f"
+  "$SCRIPT" push >/dev/null 2>&1
+
+  second_machine
+  printf '%s/\n' "$c" >> "$TMP/other/.gitignore"
+  git -C "$TMP/other" rm -r -q --cached "$c"
+  git -C "$TMP/other" add .gitignore
+  git -C "$TMP/other" commit -qm "untrack cache"
+  git -C "$TMP/other" push -q origin HEAD
+  if [ "$1" = yes ]; then
+    printf 'mine\n' > "$f"
+    "$SCRIPT" push >/dev/null 2>&1   # local commit, push rejected: the rebase below must replay it
+  fi
+  printf 'y\n' > "$HOME/.cfg"
+
+  "$SCRIPT" sync >/dev/null 2>&1
+
+  check "rebase is not stuck" test ! -d "$SYNC_HOME/.git/rebase-merge"
+  check "the cache file stayed on disk" test -f "$f"
+  [ "$1" = yes ] && check "the local cache edit is intact" grep -q mine "$f"
+  check "the cache is not tracked" test -z "$(git -C "$SYNC_HOME" ls-files "$c")"
+  check "pushed to the server" \
+    test "$(git -C "$SYNC_HOME" rev-parse HEAD)" = "$(git --git-dir="$REMOTE" rev-parse main)"
+  check "no sync-stuck" test ! -f "$HOME/.cache/agent-sync/sync-stuck"
+}
+t_cache_untracked_upstream_clean()  { cache_untracked_upstream no; }
+t_cache_untracked_upstream_edited() { cache_untracked_upstream yes; }
+
+# --- unknown conflict: stop, but with a sync-stuck marker and a file list -----
+unknown_conflict() {
+  printf 'shared\n' > "$HOME/.cfg"
+  conf '.cfg'
+  "$SCRIPT" install --remote "$REMOTE" >/dev/null 2>&1
+  "$SCRIPT" push >/dev/null 2>&1
+  second_machine
+  printf 'theirs\n' > "$TMP/other/store/.cfg"
+  git -C "$TMP/other" commit -qam "their edit"
+  git -C "$TMP/other" push -q origin HEAD
+  printf 'mine\n' > "$HOME/.cfg"
+}
+
+t_unknown_conflict_marks_stuck() {
+  local stuck="$HOME/.cache/agent-sync/sync-stuck"
+  unknown_conflict
+  "$SCRIPT" sync >/dev/null 2>&1
+
+  check "rebase is not stuck" test ! -d "$SYNC_HOME/.git/rebase-merge"
+  check "the local commit is intact" sh -c "git -C '$SYNC_HOME' show HEAD:store/.cfg | grep -q mine"
+  check "sync-stuck is written" test -f "$stuck"
+  check "it lists the conflicting file" grep -q 'store/.cfg' "$stuck"
+  check "it has the start time" grep -q '^since=[0-9]' "$stuck"
+
+  local since1; since1="$(sed -n 's/^since=//p' "$stuck")"
+  sleep 1
+  "$SCRIPT" sync >/dev/null 2>&1
+  check "the start time does not move" grep -q "^since=$since1\$" "$stuck"
+
+  # manual resolution: take the server version, the next sync passes
+  git -C "$SYNC_HOME" fetch -q origin
+  git -C "$SYNC_HOME" reset -q --hard origin/main
+  "$SCRIPT" sync >/dev/null 2>&1
+  check "sync-stuck is removed after a successful push" test ! -f "$stuck"
+}
+
 run_test "an edit outside store does not break the merge"       t_dirty_outside_store
 run_test "the default config is created by itself"            t_default_conf
 run_test "install adopts the config entries"          t_install_adopts
@@ -694,6 +821,12 @@ run_test "three fetch failures in a row — notification"     t_fetch_failure_no
 run_test "a switched-off server does not notify"           t_offline_never_notifies
 run_test "a successful push resets the counter"       t_success_resets_failures
 run_test "a conflict on \"model\" in settings.json resolves itself" t_model_conflict_resolved
+run_test "a plan conflict resolves by union"          t_plan_conflict_union
+run_test "a do-later conflict resolves by union"     t_do_later_conflict_union
+run_test "sessions: other host is the server's, mine is mine" t_sessions_conflict
+run_test "cache untracked on the server, no edits"   t_cache_untracked_upstream_clean
+run_test "cache untracked on the server, local edit" t_cache_untracked_upstream_edited
+run_test "unknown conflict marks sync-stuck"         t_unknown_conflict_marks_stuck
 
 printf '\ntotal: %d ok, %d FAIL\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

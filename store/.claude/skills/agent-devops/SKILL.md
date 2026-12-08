@@ -25,7 +25,7 @@ A different model still runs this role. Name it in the confirmation line as `Mod
 Run the Claude variant of the role at `low` — via a flag in the start command:
 
 ```
-herdr agent start <name> --kind claude --pane <pane> -- --model sonnet --effort low
+herdr agent start <name> --kind claude --pane <pane> -- --model sonnet --effort low --settings "$HOME/.claude/roles/role.settings.json" --strict-mcp-config --mcp-config "$HOME/.claude/roles/none.mcp.json"
 ```
 
 Reason: starting and stopping services per the protocol described here is mechanics,
@@ -111,6 +111,8 @@ an ordinary invocation by the user) is the working branch of the protocol below.
 
 On self-assignment the agent gives the workspace the right label itself — the user does not need to
 rename it by hand:
+
+First run `~/.claude/hooks/herdr-role-label.sh DevOps`. `tab:DevOps` = this pane is not the first one in its space (a role tab in a task space): the helper named the tab, the hook keeps `DevOps · <branch>` there; do **not** rename the workspace, its label belongs to the PM pane `<ws>:p1`. `space` = rename the workspace as below. `skip` = no herdr, skip the step.
 
 ```bash
 herdr-spaces me          # current label
@@ -342,6 +344,58 @@ Only your own pid files. Before `kill` check `ps -o args= -p <pid>` and/or
 ### 5. Logs in the report
 
 Not in full: one line of cause per failed service + the path to the log.
+
+## Pitfalls
+
+Each item: symptom → cause → fix. Check these before reporting `[DEVOPS RESULT]`.
+
+### 1. Run from a fresh {{PROJECT_BASE_BRANCH}} worktree, never from the shared checkout
+
+The shared checkouts are often many commits behind `origin/{{PROJECT_BASE_BRANCH}}` and may hold someone's
+uncommitted changes. Symptom: access-denied or missing-route errors right after DB migrations were
+applied: the running service is older than the schema.
+
+```bash
+git -C <repo> fetch origin {{PROJECT_BASE_BRANCH}}
+wt-new <repo> stand-{{PROJECT_BASE_BRANCH}} --branch stand/<short>-{{PROJECT_BASE_BRANCH}} --base {{PROJECT_BASE_BRANCH}} --env   # .env* are copied
+git -C <worktree> status -sb      # must not say "behind"
+```
+
+Repoint the service in `$PROJECT_ROOT/.stand/current.json` (`jq`: `.services.<name>.dir` and `.pidfile`),
+then `standctl stop <name>` first (it uses the old pidfile), update the state, then `standctl restart <name>`.
+Stop the old process before editing the state, otherwise `standctl` looks at the wrong pidfile.
+`standctl up` prints `WARNING` when a shared checkout lags `origin/{{PROJECT_BASE_BRANCH}}`; it never
+silently starts from a stale checkout: pass `--svc <name>=<fresh worktree>`.
+After DB migrations always ask: does the running service version contain the matching code?
+
+### 2. Several `DB_*` blocks in one `.env`
+
+A `.env` may hold several blocks (test DB, dev tunnel, a local server). dotenv keeps the **last** value of a
+repeated key, so the last block wins. `Access denied for user` then means the password in that block is wrong
+for the target, or the account has no grant for this host. Compare passwords by `sha256sum | cut -c1-8`
+only. The auto-mode classifier blocks login tests with found passwords: ask the user for the right password,
+use it in the session only, never store it. Migrations are applied by the user or the pipeline, not by you.
+
+### 3. A dependency service is missing
+
+Symptom: a log line like `Error proxying request to <service> ... fetch failed` (`ECONNREFUSED`). The
+service calls another one that is not in the stand. Add the missing service to the profile in
+`stand-project.sh`, or to `current.json` by hand (`jq`), then `standctl restart <name>`.
+`standctl restart` only accepts services already present in `current.json`.
+
+### 4. One shared secret across services
+
+When service A verifies tokens that service B signs, both must share one `JWT_SECRET`. Symptom: `The token
+signature is invalid`, 401 on every call, the frontend refreshes the token every second. Fix: an `extras`
+entry in `stand-project.sh` that copies the secret from B's `.env` into `$STAND_DIR/extras/<name>.env`, then
+restart A. Check by hash of the variable in `/proc/<pid>/environ`: all verifying services must match.
+
+### 5. Reading the logs fast
+
+Structured JSON logs often use epoch milliseconds (UTC): `date -d @<first 10 digits>`. Scan the last 400 lines
+per service for `"level":50|60`, `ECONN`, `denied`, `ER_`. `Invalid credentials` in the auth log is a wrong
+password typed in the login form, not a stand fault. `standctl status` shows `health=200` even when a
+dependency is missing: health 200 is not "ready".
 
 ## Reply
 

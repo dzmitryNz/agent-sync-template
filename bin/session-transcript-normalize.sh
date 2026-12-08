@@ -69,6 +69,9 @@ resolve_source() {
   f="$(find "$HOME/.cursor/projects" -path '*/agent-transcripts/*' \
         -name "$SID*.jsonl" -type f 2>/dev/null | head -1)"
   [ -n "$f" ] && { printf 'jsonl\t%s\n' "$f"; return 0; }
+  f="$(find "$HOME/.grok/agent-host/projects" -path '*/agent-transcripts/*' \
+        -name "$SID*.jsonl" -type f 2>/dev/null | head -1)"
+  [ -n "$f" ] && { printf 'jsonl\t%s\n' "$f"; return 0; }
 
   local db
   for db in \
@@ -162,6 +165,7 @@ emit_opencode() {
   [ -n "$cwd" ] || cwd="$CWD"
   jq -nc --arg id "$SID" --arg cwd "$cwd" '{k:"meta",id:$id,cwd:$cwd}'
 
+  # user prompts
   sqlite3 -separator $'\t' "$db" \
     "SELECT seq, data FROM session_message WHERE session_id=$qsid AND type='user' ORDER BY seq;" \
     2>/dev/null \
@@ -170,6 +174,7 @@ emit_opencode() {
         jq -c '(.text // empty) | select(type=="string" and . != "") | {k:"user", t:.}' <<<"$data" 2>/dev/null
       done
 
+  # type=shell rows + tool blocks inside assistant content
   sqlite3 -separator $'\t' "$db" \
     "SELECT type, data FROM session_message WHERE session_id=$qsid AND type IN ('assistant','shell') ORDER BY seq;" \
     2>/dev/null \

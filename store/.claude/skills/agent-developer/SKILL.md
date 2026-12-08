@@ -87,6 +87,8 @@ every message.
 On self-assignment the agent gives the workspace the right label itself — the user does not need to
 rename it by hand:
 
+First run `~/.claude/hooks/herdr-role-label.sh Developer`. `tab:Developer` = this pane is not the first one in its space (a role tab in a task space): the helper named the tab, the hook keeps `Developer · <branch>` there; do **not** rename the workspace, its label belongs to the PM pane `<ws>:p1`. `space` = rename the workspace as below. `skip` = no herdr, skip the step.
+
 ```bash
 herdr-spaces me          # current label
 herdr-spaces list                              # is there already another space with label "Developer"
@@ -139,7 +141,7 @@ herdr workspace create --cwd {{PROJECT_ROOT}}/<repo> --label Developer-<task> --
 
 # 2. Claude in this pane, role model — Sonnet 5
 # agent name: [a-z][a-z0-9_-]{0,31}
-herdr agent start dev-<task> --kind claude --pane <pane_id> -- --model sonnet  # role on Sonnet 5
+herdr agent start dev-<task> --kind claude --pane <pane_id> -- --model sonnet --settings "$HOME/.claude/roles/role.settings.json" --strict-mcp-config --mcp-config "$HOME/.claude/roles/codegraph.mcp.json"  # role on Sonnet 5
 
 # 3. the role and the request in one delivery
 ~/.claude/hooks/herdr-handoff.sh --no-clear <pane_id> agent-developer "[DEV REQUEST] ..."
@@ -162,7 +164,7 @@ needs them. Without the user's instruction — only the shared `Developer`/`Deve
 ```
 [DEV REQUEST]
 Plan: ~/.claude/plans/<plan>.md
-Task: ClickUp <task-id>          # or ticket/plan, or "none"
+Task: ClickUp <task-id>          # id for branch/PR naming only; the spec is in the plan
 Repo: acme-api                   # where to work, if not obvious from the plan
 From: w7:p2                      # your own $HERDR_PANE_ID — where to send the result
 Focus: postgres side only   # optional — narrow/confirm scope
@@ -170,8 +172,9 @@ Focus: postgres side only   # optional — narrow/confirm scope
 
 - **Only an agreed plan.** Not a one-line "do X" — the plan must already
   exist (a file in `~/.claude/plans/`, a plan that changes architecture says so)
-  and, if it is a TDD task, contain a tests section. No plan — write
-  it first, then hand it over.
+  and, if it is a TDD task, contain a tests section and `## Task spec`. No plan — write
+  it first, then hand it over. The Developer session has no ClickUp MCP: what the plan does
+  not say, the implementer asks via `[DEV BLOCKED]`, it does not look it up in ClickUp.
 - **`From`** is mandatory — without it the implementer does not know where to return the result,
   and it will stay in its own chat, where the requesting agent will not see it.
 - **`Repo`** — if the plan does not name the repository unambiguously (cross-repo
@@ -196,19 +199,20 @@ Focus: postgres side only   # optional — narrow/confirm scope
    be such that any other agent on this host (the reviewer, a second
    Developer request) can enter it simply by the path from the report — not search through
    a specific session's private `/tmp`/home directories.
-3. TDD strictly per the plan's "Tests" section: first RED (tests fail on the current
-   code — verify it, do not just write them and trust), then the minimal
-   implementation until GREEN, only then refactor under green tests.
-   Take a baseline (what was green/red before the changes) and compare it with what the
-   plan says about the existing state — if it diverges, the plan may be
-   stale; report it in the answer instead of silently adapting.
+3. Tests per the plan's "Tests" section: write the tests first, then the minimal
+   implementation. **Do not run tests yourself** (unit or integration): only QA runs them.
+   Type-check, lint and prettier for the pre-commit hook are allowed. List the test files in
+   `[DEV RESULT]`; the requester sends `[QA REQUEST]` for RED (on the base branch) and GREEN
+   (on the head). Integration tests that need a DB you do not have — skip and say so, do not
+   ask for remote DB access.
 4. Tick the plan's checkboxes as you go (the file on disk, edit
    directly) — not at the end: the plan is synced between machines, another agent
    may pick it up.
 5. Follow the target repository's `CLAUDE.md`/`AGENTS.md`: session log in
    `logs/`, pre-commit hooks, PR template (the PR body follows the repo template).
 6. Commit → push the branch → `gh pr create --draft` with a body per
-   `.github/pull_request_template.md`. **Always draft**
+   `.github/pull_request_template.md`, **without** its `## QA verification` section: QA steps
+   go only to the tracker, so put them into `[DEV RESULT]`. **Always draft**
    (keep the PR draft until local rounds are finished): GitHub review bots (Bugbot and others) burn
    the limit on ready PRs, while the local `agent-review` finds the same things earlier.
    Ready (`gh pr ready`) is taken by the requesting agent / PM **only after**
@@ -219,7 +223,7 @@ Focus: postgres side only   # optional — narrow/confirm scope
    most frequent `agent-review` findings: the reviewer catches them, the author did not.
    Go through the final diff (`git diff --stat origin/{{PROJECT_BASE_BRANCH}}...`, then
    per file), not through memory of what you meant to do:
-   - PR body and QA steps: every claim matches the **final** diff, not the first
+   - PR body and the QA steps in `[DEV RESULT]`: every claim matches the **final** diff, not the first
      iteration; after a fix round the body is updated too (the PR body must match the final diff);
    - comments, JSDoc and `docs/**` next to every changed place still say the truth
      (update comments next to the change);
@@ -231,8 +235,31 @@ Focus: postgres side only   # optional — narrow/confirm scope
      inside the `UPDATE ... WHERE`, not a separate SELECT first;
    - migrations must be idempotent, and you check that idempotency before the result:
      a second run is a no-op (guards for existing columns, indexes, and rows). Also
-     follow the repo README (online DDL).
-   Fix what you find before the result, not as a note in it.
+     follow the repo README (online DDL);
+   - every QA step: the precondition can be built on normal data/UI, the mode or role is
+     named (list filter, user role), the expected result holds at the edges
+     (buckets, caps, null rows);
+   - claims about prod data or outside callers ("never NULL", "no other service calls
+     this"): back them with evidence (DB agent, `rg` over the repos) or hedge them
+     ("no NULLs seen on dev");
+   - a fetch that can start again before the last one ends (effect deps change, Refresh,
+     switching the selected row/chat, a poll next to a Save): a request-seq or
+     `AbortController` guard, so a late response cannot overwrite newer state.
+   Then, after every push, run the **claim check**: spawn a fresh `Agent`
+   (`model: sonnet`) with the PR body (`gh pr view N --json body`), your QA steps and the worktree path.
+   Its task, against the code at HEAD:
+   - each claim in the body and each QA step; comments/JSDoc next to every changed hunk;
+   - each new or changed test: would it still pass if the changed production line were
+     reverted? Flag tests that read source text (`toString()`), mocks that repeat the
+     production logic, `where()`/query mocks that ignore their arguments, order-blind asserts;
+   - the evidence the repo's `CLAUDE.md`/`AGENTS.md` asks for this kind of change is in the
+     PR (for example before/after `EXPLAIN` for a new or changed query, a session log for a
+     code commit).
+   It returns only what the code does not back, with file:line. Give it the code, not your
+   explanation of it. Fix what you find before the result, not as a note in it; write
+   "Claim check: N found, fixed" in `[DEV RESULT]` ("Claim check: n/a (no push)" when
+   nothing was pushed). A hook (`dev-result-claim-check.sh`) blocks a `[DEV RESULT]` that
+   names a PR without this line.
 
 ## Reply
 
@@ -244,10 +271,15 @@ from `From`:
 
 PR: https://github.com/{{PROJECT_GIT_ORG}}/<repo>/pull/NNN (draft)
 Worktree: .worktrees/api-cache (branch feat/...)
-Tests: RED confirmed (N failing before implementation) → GREEN (N passed)
+Tests (not run, for QA): tests/unit/... , tests/unit/...
+QA steps (for the tracker, plain English, UI only): 1. Precondition ... Action ... Expected ... Where to observe ...
 Plan checklist: closed / partially (what is left and why)
-Deviations from the plan: ... (or "none")"
+Deviations from the plan: ... (or "none")
+Not verified: plan scenarios and claims the code alone does not confirm (UI not opened, prod data shape, a path no test covers), or "none""
 ```
+
+`Not verified` is not about tests not being run (only QA runs them). It names what nobody has
+confirmed yet, so PM can route it to QA steps instead of assuming it works.
 
 In `[DEV RESULT]` explicitly write `(draft)` next to the URL: the requester must not
 take the PR out of draft before a clean `[REVIEW RESULT]`.
@@ -274,12 +306,14 @@ the user to ask, immediately (if the task has a ClickUp ticket):
    if there are several PRs and they depend on each other), the second — QA steps
    in plain English, with no technical breakdown. Format — `clickup-comments-two-short`
    (exactly two comments, no more).
-2. `[REVIEW REQUEST]` to `Review` for each PR — the plan and order are the same as
+2. `[QA REQUEST]` with the test files from `[DEV RESULT]`: RED on the base, GREEN on the
+   head. A failure goes back to the same Developer pane.
+3. `[REVIEW REQUEST]` to `Review` for each PR — the plan and order are the same as
    in "How to hand over a plan for implementation" of this skill.
 
 This is not the implementer's work (Developer in another worktree may not know about the
-ClickUp ticket and the comment convention) — both steps are done by the requesting agent
-that received `[DEV RESULT]`. Both steps may be skipped only if the task is not
+ClickUp ticket and the comment convention) — these steps are done by the requesting agent
+that received `[DEV RESULT]`. The ClickUp step may be skipped only if the task is not
 linked to ClickUp or the user explicitly asked otherwise.
 
 ## Boundaries
@@ -289,8 +323,8 @@ linked to ClickUp or the user explicitly asked otherwise.
   (do not split one finding into scope nits — the same logic in reverse: do not
   do anything beyond what was asked).
 - Reviewing your own work does not count as review: after the push the PR goes to `Review`
-  (`[REVIEW REQUEST]`), not "I reread the diff". Run tests for your own task
-  yourself, but the baseline and the full suite run — `[QA REQUEST]` to QA; the stand —
+  (`[REVIEW REQUEST]`), not "I reread the diff". All test runs, including your own task's tests,
+  are QA's work (the requester sends `[QA REQUEST]`); the stand —
   `[DEVOPS REQUEST]` to DevOps; database queries — `[DB REQUEST]` to DB.
 - In GitHub and ClickUp — only what the plan/user asked for: the PR and, if the plan provides for it,
   comments per the convention (follow the repo's post-PR checklist,

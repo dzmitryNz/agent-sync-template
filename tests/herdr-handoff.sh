@@ -64,10 +64,26 @@ t_no_clear_continues() {
   check "without /clear"                bash -c "! grep -qx /clear '$TMP/sent.log'"
 }
 
+t_pending_with_from_defers() {
+  export AGENT_SYNC_BIN="$(cd "$(dirname "$0")/.." && pwd)/bin"
+  export LIMIT_STATE_DIR="$TMP/limits" DEFERRED_HANDOFF_DIR="$TMP/deferred" LIMIT_WAKE_DRY_RUN=1
+  mkdir -p "$LIMIT_STATE_DIR" "$DEFERRED_HANDOFF_DIR"
+  printf '%s\n' 'SHARED_WEEK_PCT=100' 'SHARED_SESSION_PCT=0' \
+    "SHARED_WEEK_RESET='Oct 23, 2pm (UTC)'" >"$LIMIT_STATE_DIR/usage-limits"
+  echo REVIEW > "$MARKER"
+  handoff w1:p2 agent-review "[REVIEW REQUEST]
+From: w8G:p1
+PR: 1"; local rc=$?
+  check "pending+From: defer" test "$rc" -eq 0
+  check "queued" test -s "$DEFERRED_HANDOFF_DIR/w1_p2.jsonl"
+  check "From: gets a notice on pending" grep -q 'Handoff deferred' "$TMP/sent.log"
+}
+
 run_test "1. free pane"            t_free_pane
 run_test "2. still not sent"    t_pending_pane
 run_test "3. marker older 3 hours"     t_stale_marker
 run_test "4. --no-clear continues"     t_no_clear_continues
+run_test "5. pending+From: queued"     t_pending_with_from_defers
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -1,0 +1,108 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "command": "bash \"$HOME/.codex/herdr-agent-state.sh\" session",
+            "timeout": 10,
+            "type": "command"
+          },
+          {
+            "command": "AGENT=codex $HOME/.agent-sync/bin/session-record.sh",
+            "async": true,
+            "type": "command"
+          },
+          {
+            "command": "HERDR_META_SOURCE=codex-hook HERDR_META_AGENT=codex $HOME/.claude/hooks/herdr-pane-meta.sh",
+            "async": true,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "command": "AGENT=codex $HOME/.agent-sync/bin/session-record.sh",
+            "async": true,
+            "type": "command"
+          },
+          {
+            "command": "AGENT=codex $HOME/.agent-sync/bin/awake-hook.sh",
+            "async": true,
+            "type": "command"
+          },
+          {
+            "command": "HERDR_META_SOURCE=codex-hook HERDR_META_AGENT=codex $HOME/.claude/hooks/herdr-pane-meta.sh",
+            "async": true,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "command": "AGENT=codex $HOME/.agent-sync/bin/session-record.sh",
+            "async": true,
+            "type": "command"
+          },
+          {
+            "command": "AGENT=codex $HOME/.agent-sync/bin/awake-hook.sh",
+            "async": true,
+            "type": "command"
+          },
+          {
+            "command": "HERDR_META_SOURCE=codex-hook HERDR_META_AGENT=codex $HOME/.claude/hooks/herdr-pane-meta.sh",
+            "async": true,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "command": "AGENT=codex $HOME/.agent-sync/bin/session-record.sh",
+            "type": "command"
+          },
+          {
+            "command": "AGENT=codex $HOME/.agent-sync/bin/awake-hook.sh",
+            "type": "command"
+          },
+          {
+            "command": "HERDR_META_SOURCE=codex-hook HERDR_META_AGENT=codex $HOME/.claude/hooks/herdr-pane-meta.sh",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "command": "HERDR_META_SOURCE=codex-hook HERDR_META_AGENT=codex $HOME/.claude/hooks/herdr-pane-meta.sh",
+            "async": true,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "command": "HERDR_META_SOURCE=codex-hook HERDR_META_AGENT=codex $HOME/.claude/hooks/herdr-pane-meta.sh",
+            "async": true,
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  }
+}
