@@ -437,19 +437,16 @@ Role skills live in a herdr space. The requester sends `[TAG REQUEST]` and the r
 |---|---|---|
 | `agent-pm` | `[PM REQUEST]` / PM | Drives a plan: hands work to the other roles, checks results, does not write code. |
 | `agent-developer` | `[DEV REQUEST]` / Developer | Implements a plan in a worktree, opens a draft PR. |
-| `agent-review` | `[REVIEW REQUEST]` / Review Cursor, Review Claude | Reviews a PR. Finding keys: `agent-review/review-keys.md`. |
-| `agent-qa` | `[QA REQUEST]` / QA | Runs tests, type-check, lint; reports what failed. |
 | `agent-db` | `[DB REQUEST]` / DB | `SELECT` / `EXPLAIN` only, credentials from `PROJECT_CREDS_DIR`. |
 | `agent-logs` | `[LOGS REQUEST]` / Logs | Reads logs (Loki, stand, service) and returns a short answer. |
 | `agent-devops` | `[DEVOPS REQUEST]` / DevOps | Starts and stops the local stand (Linux and WSL only). The skill explains how to research your repos and write the "Project stand map" section; facts live in `stand-project.sh` (see `stand-project.example.sh`). |
 | `agent-cleaner` | `[CLEANER REQUEST]` / Cleaner | Removes finished worktrees. `/agent-cleaner` with no request cleans task worktrees under `PROJECT_ROOT` without a second confirmation; dirty trees, unpushed commits and open PRs stay. |
-| `agent-docs` | `[DOCS REQUEST]` / Docs | Domain notes plus a ClickUp page. Needs `{{PROJECT_NAME}}-clickup-docs`. |
-| `{{PROJECT_NAME}}-clickup-docs` | | ClickUp page style. Fill `{{CLICKUP_*}}` or delete the skill. |
 | `herdr` | | Herdr CLI. Use when the user names Herdr. Needs `HERDR_ENV=1`. |
 | `remote-agents` | | Message an agent on another host. |
-| `retro` | | Mine session transcripts into memory proposals. `scripts/ttl-sim.sh` compares prompt-cache cost of `5m` vs `1h`. |
-| `pr-review-retro` | | Mine GitHub review comments and `[REVIEW RESULT]` into repeated keys. |
+| `retro` | | Mine session transcripts into memory proposals. |
 | `init` | | Write or trim a repo's `AGENTS.md`. |
+
+`agent-review`, `agent-qa`, `pr-review-retro` and a ClickUp feature-docs skill are sold separately as standalone skills on Agensi. The role skills above still send `[REVIEW REQUEST]` and `[QA REQUEST]`; install those skills, or point the roles at your own reviewer and test runner.
 
 Project recipe skills (test-data how-tos) are yours to add; name them `{{PROJECT_NAME}}-<topic>`.
 

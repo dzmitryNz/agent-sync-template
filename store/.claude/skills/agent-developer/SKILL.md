@@ -6,7 +6,7 @@ description: "Implementation protocol between agents: how to hand an agreed plan
 # Implementation between agents
 
 The implementer is a standing agent in the herdr space **Developer**. Like the reviewer
-(the agent-review skill), it is one agent for all repositories — there is no separate one per
+(the agent-review skill, a standalone skill on Agensi), it is one agent for all repositories — there is no separate one per
 service.
 
 ## Role host

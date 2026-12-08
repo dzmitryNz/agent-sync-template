@@ -5,24 +5,36 @@ Prints three blocks (as in `main()`): "User corrections", "Repeated tool
 failures", "Expensive commands" (output volume of tools and Bash shapes).
 Context is saved by truncating the texts; the agent then reads the result by eye.
 """
-import argparse, json, pathlib, re, collections, sys, datetime, os
+import argparse, json, pathlib, re, collections, sys, datetime, os, subprocess
 
-import subprocess
-
-def _project_env():
-    """PROJECT_ROOT, PROJECT_KEY, PROJECT_GIT_ORG: environment > agent-sync.env > defaults (bin/lib/project-env.sh)."""
-    sync = os.environ.get('SYNC_HOME') or str(pathlib.Path.home() / '.agent-sync')
-    lib = pathlib.Path(sync) / 'bin/lib/project-env.sh'
-    out = subprocess.run(['bash', '-c', f'. "{lib}" && printf "%s\\n%s\\n%s" "$PROJECT_ROOT" "$PROJECT_KEY" "$PROJECT_GIT_ORG"'],
-                         capture_output=True, text=True).stdout.split('\n')
-    return out if len(out) == 3 else [os.environ.get('PROJECT_ROOT', ''), '', '']
-
-PROJECT_ROOT, PROJECT_KEY, PROJECT_GIT_ORG = _project_env()
-PROJ = pathlib.Path.home() / '.claude/projects' / PROJECT_KEY
-HISTORY = pathlib.Path.home() / '.claude/history.jsonl'
-# Lives in the skill directory so that agent-sync carries the date between machines.
-LAST_RUN = pathlib.Path(__file__).resolve().parent.parent / 'last-run'
+SKILL_DIR = pathlib.Path(__file__).resolve().parent.parent
 STAMP_FMT = '%Y-%m-%dT%H:%M'
+# Set in main() from the arguments; tests may set them directly.
+PROJ = HISTORY = LAST_RUN = None
+
+
+def claude_dir():
+    """Claude Code config dir: $CLAUDE_CONFIG_DIR or ~/.claude."""
+    env = os.environ.get('CLAUDE_CONFIG_DIR')
+    return pathlib.Path(env) if env else pathlib.Path.home() / '.claude'
+
+
+def project_key(root):
+    """Name of the transcripts folder Claude Code uses for a project path."""
+    return re.sub(r'[^A-Za-z0-9]', '-', str(root))
+
+
+def project_root(cwd=None):
+    """Git top level of cwd, or cwd itself outside git."""
+    cwd = pathlib.Path(cwd or os.getcwd()).resolve()
+    r = subprocess.run(['git', '-C', str(cwd), 'rev-parse', '--show-toplevel'],
+                       capture_output=True, text=True)
+    return pathlib.Path(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else cwd
+
+
+def stamp_path(root):
+    """Date of the previous retro, one file per project, in the skill directory."""
+    return SKILL_DIR / 'state' / (project_key(root) + '.last-run')
 
 
 def select_files(proj, stamp, n, default_n=40):
@@ -41,14 +53,27 @@ def mark(stamp, now=None):
 # Correction markers: the user objects to something already done.
 # "look at what is wrong" is a task statement, not a correction, so "not so"
 # counts only without request words nearby.
-# Language-neutral English markers. Extra phrases for another language go in a
-# local file next to this script; do not ship them in the template.
-CORRECTION = re.compile(
-    r'(i (already )?(said|asked|told you)|why did you|you (broke|deleted|removed)|'
+# Built-in markers are English. Phrases for another language go in
+# corrections.local.txt next to this script: one regex per line, '#' starts a comment.
+BUILTIN_CORRECTION = (
+    r'i (already )?(said|asked|told you)|why did you|you (broke|deleted|removed)|'
     r'put it back|revert|that was not needed|that is not it|'
     r'\bwrong\b|again(\?| the same)|read carefully|i did not ask|'
-    r'\bstop\b|how many times)',
-    re.I)
+    r'\bstop\b|how many times')
+EXTRA_CORRECTIONS = pathlib.Path(__file__).resolve().parent / 'corrections.local.txt'
+
+
+def correction_re(extra_file=EXTRA_CORRECTIONS):
+    parts = [BUILTIN_CORRECTION]
+    if extra_file.exists():
+        for line in extra_file.read_text(encoding='utf-8').splitlines():
+            line = line.strip()
+            if line and not line.startswith('#'):
+                parts.append(line)
+    return re.compile('(' + '|'.join(f'(?:{p})' for p in parts) + ')', re.I)
+
+
+CORRECTION = correction_re()
 TASK_MARKER = re.compile(r'(look at|check|find|why.{0,20}\?)', re.I)
 # Cut off long task statements where the marker matched by chance.
 MAX_CORRECTION_LEN = 400
@@ -167,7 +192,7 @@ def norm(cmd):
 
 
 _SHAPE_TOOLS = (
-    'git', 'gh', 'herdr', 'npm', 'npx', 'pnpm', 'mysql', 'curl',
+    'git', 'gh', 'npm', 'npx', 'pnpm', 'yarn', 'mysql', 'curl', 'kubectl',
     'jq', 'rg', 'psql', 'docker', 'claude',
 )
 
@@ -190,7 +215,7 @@ def shape(cmd):
             if head == 'git' and len(toks) > 2 and toks[1] == '-C':
                 sub = [t for t in toks[3:5] if not t.startswith('-') and '/' not in t and not t.isdigit()][:1]
             else:
-                # 1 subcommand (herdr workspace; git status); npm/pnpm up to 2 (npm run)
+                # 1 subcommand (docker ps; git status); npm/pnpm up to 2 (npm run)
                 limit = 2 if head in ('npm', 'npx', 'pnpm') else 1
                 sub = [t for t in toks[1:4] if not t.startswith('-') and '/' not in t and not t.isdigit()][:limit]
             parts.append(' '.join([head] + sub))
@@ -257,7 +282,16 @@ def main():
                     help='session threshold for Bash shapes in the expensive commands block')
     ap.add_argument('--no-history', action='store_true',
                      help='do not mix in ~/.claude/history.jsonl (transcripts only)')
+    ap.add_argument('--project', help='project directory (default: git top level of the current directory)')
     a = ap.parse_args()
+
+    global PROJ, HISTORY, LAST_RUN
+    root = pathlib.Path(a.project).resolve() if a.project else project_root()
+    PROJECT_ROOT = str(root)
+    PROJ = PROJ or claude_dir() / 'projects' / project_key(root)
+    HISTORY = HISTORY or claude_dir() / 'history.jsonl'
+    LAST_RUN = LAST_RUN or stamp_path(root)
+    LAST_RUN.parent.mkdir(parents=True, exist_ok=True)
 
     if a.mark:
         mark(LAST_RUN)
@@ -309,7 +343,7 @@ def main():
           f'# window: last {len(files)} sessions' + ('' if LAST_RUN.exists() else f': no date of the previous retro ({LAST_RUN})'))
     if not a.no_history:
         print(f'# + history.jsonl: {len(hist_corrections)} corrections from sessions outside the -n window '
-              f'(source declared in SKILL.md, was not scanned before)')
+              f'(sessions older than the transcript window)')
     print()
 
     print(f'## User corrections ({len(corrections)})\n')

@@ -200,7 +200,9 @@ Nine role spaces each host one standing Claude Code agent with a fixed role. Bef
 | Logs | local | agent-logs | Sonnet 5 / Cursor composer-2.5-fast | `[LOGS REQUEST]` → `[LOGS RESULT]` | no |
 | PM | local | agent-pm | Opus 5.5 (Claude only) | `[PM REQUEST]` → `[PM RESULT]` / `[PM BLOCKED]` | no |
 | Cleaner | local | agent-cleaner | Sonnet 5, effort low | `[CLEANER REQUEST]` → `[CLEANER RESULT]` | no |
-| Docs | local | agent-docs | Sonnet 5 | `[DOCS REQUEST]` → `[DOCS RESULT]` / `[DOCS BLOCKED]` | no |
+| Docs | local | (your docs skill) | Sonnet 5 | `[DOCS REQUEST]` → `[DOCS RESULT]` / `[DOCS BLOCKED]` | no |
+
+agent-review and agent-qa are not in this repository: they are standalone skills on Agensi. Without them, send review and test runs to your own reviewer and test runner.
 
 - No role has a fixed host: look for the role on your own machine first (`herdr-spaces list` by label). Use an agent on another host only when the user named that host (in chat, or in the `Hosts:` field of a `[PM REQUEST]`); if the role is missing locally and no host was named, ask the user which space to add instead of searching other machines. Cross-host addressing goes over ssh + herdr socket per the `remote-agents` skill; `From` is always `<host>:<pane>` (`<host>:w7:p2`). Before a cross-host request read `~/.cache/herdr-hosts/<host>.status` (refreshed every 5 min by the user timer `herdr-host-ping.timer`; if missing or older than 15 min run `~/.claude/hooks/herdr-host-ping.sh <host> <Label>` once by hand): `ok` with `<Label>=idle` means send; `ssh-auth` means Tailscale SSH wants re-authentication, which only the user can do; `ssh-down`/`herdr-down` means the host or its herdr is not up. Do not fall back to doing the role's work yourself.
 - Every request carries `From: <host>:$HERDR_PANE_ID` of the caller; the role agent replies into that pane itself, so do not poll it.

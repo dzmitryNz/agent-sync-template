@@ -48,10 +48,10 @@ class Shape(unittest.TestCase):
     def test_echo_skipped_sed_basename(self):
         self.assertEqual(mine.shape("echo '== a =='; sed -n 1,5p f"), 'sed')
 
-    def test_herdr_chain(self):
+    def test_chain_of_known_tools(self):
         self.assertEqual(
-            mine.shape('herdr workspace get w1; herdr workspace list'),
-            'herdr workspace ; herdr workspace',
+            mine.shape('docker ps -a; docker logs web'),
+            'docker ps ; docker logs',
         )
 
     def test_env_prefix(self):
@@ -107,6 +107,51 @@ class ToolOutputSizes(unittest.TestCase):
         tools, shapes = mine.tool_output_sizes(p)
         self.assertEqual(tools, {})
         self.assertEqual(shapes, {})
+
+
+class ProjectKey(unittest.TestCase):
+    def test_slashes_and_dots_become_dashes(self):
+        self.assertEqual(mine.project_key('/home/u/my.app'), '-home-u-my-app')
+
+    def test_underscore_becomes_dash(self):
+        self.assertEqual(mine.project_key('/srv/a_b'), '-srv-a-b')
+
+
+class ExtraCorrectionPatterns(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+
+    def test_builtin_only_when_no_file(self):
+        rx = mine.correction_re(self.tmp / 'missing.txt')
+        self.assertTrue(rx.search('why did you do that'))
+        self.assertFalse(rx.search('nochmal falsch'))
+
+    def test_extra_file_adds_patterns_and_skips_comments(self):
+        f = self.tmp / 'corrections.local.txt'
+        f.write_text('# German\nnochmal falsch\n\nwarum hast du\n')
+        rx = mine.correction_re(f)
+        self.assertTrue(rx.search('Nochmal falsch!'))
+        self.assertTrue(rx.search('warum hast du das gemacht'))
+        self.assertTrue(rx.search('why did you do that'))
+
+
+class Defaults(unittest.TestCase):
+    def test_transcripts_dir_uses_claude_config_dir(self):
+        old = os.environ.get('CLAUDE_CONFIG_DIR')
+        os.environ['CLAUDE_CONFIG_DIR'] = '/x/claude'
+        try:
+            self.assertEqual(mine.claude_dir(), pathlib.Path('/x/claude'))
+        finally:
+            if old is None:
+                del os.environ['CLAUDE_CONFIG_DIR']
+            else:
+                os.environ['CLAUDE_CONFIG_DIR'] = old
+
+    def test_stamp_is_per_project(self):
+        a = mine.stamp_path('/srv/a')
+        b = mine.stamp_path('/srv/b')
+        self.assertNotEqual(a, b)
+        self.assertEqual(a.parent.name, 'state')
 
 
 class CostlyBlockPrint(unittest.TestCase):

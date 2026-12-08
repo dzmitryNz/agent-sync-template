@@ -78,14 +78,12 @@ t_missing_value() {
 }
 
 t_user_language() {
-  local a="$SYNC_HOME/store/.claude/AGENTS.md" c="$SYNC_HOME/store/.claude/skills/acme-clickup-docs/SKILL.md"
+  local a="$SYNC_HOME/store/.claude/AGENTS.md"
   init_acme
   check "AGENTS.md names the language" grep -q "native language is Polish" "$a"
   check "AGENTS.md names only the chosen language" grep -c 'native language is Polish' "$a" | grep -qx 1
   check "AGENTS.md has no Russian" not grep -q Russian "$a"
   check "AGENTS.md has no placeholder left" not grep -q '{{USER_LANGUAGE}}' "$a"
-  check "clickup-docs skill has no Russian" not grep -q Russian "$c"
-  check "clickup-docs skill uses the language" grep -q 'chat with the user is in Polish' "$c"
   check "language stored in env" grep -Eq '^USER_LANGUAGE="Polish"' "$SYNC_HOME/agent-sync.env"
 }
 
@@ -116,8 +114,10 @@ t_unknown_placeholder_kept() {
 }
 
 t_clickup_warns_only() {
+  mkdir -p "$SYNC_HOME/store/.claude/skills/{{PROJECT_NAME}}-docs-probe"
+  printf 'workspace {{CLICKUP_WORKSPACE_ID}}\n' > "$SYNC_HOME/store/.claude/skills/{{PROJECT_NAME}}-docs-probe/SKILL.md"
   init_acme
-  check "clickup placeholders do not fail init" test -d "$SYNC_HOME/store/.claude/skills/acme-clickup-docs"
+  check "clickup placeholders do not fail init" grep -q '{{CLICKUP_WORKSPACE_ID}}' "$SYNC_HOME/store/.claude/skills/acme-docs-probe/SKILL.md"
   check "warning mentions CLICKUP" grep -q 'CLICKUP' "$TMP/out"
 }
 

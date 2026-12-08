@@ -429,19 +429,16 @@ bin/check.sh                            agent-sync-check: поднялся ли 
 |---|---|---|
 | `agent-pm` | `[PM REQUEST]` / PM | Ведёт план: раздаёт работу остальным ролям, сверяет результаты, код не пишет. |
 | `agent-developer` | `[DEV REQUEST]` / Developer | Реализует план в worktree, открывает черновик PR. |
-| `agent-review` | `[REVIEW REQUEST]` / Review Cursor, Review Claude | Ревью PR. Ключи находок: `agent-review/review-keys.md`. |
-| `agent-qa` | `[QA REQUEST]` / QA | Гоняет тесты, проверку типов и линт; пишет, что упало. |
 | `agent-db` | `[DB REQUEST]` / DB | Только `SELECT` / `EXPLAIN`, учётные данные из `PROJECT_CREDS_DIR`. |
 | `agent-logs` | `[LOGS REQUEST]` / Logs | Читает логи (Loki, стенд, сервис) и возвращает короткий ответ. |
 | `agent-devops` | `[DEVOPS REQUEST]` / DevOps | Поднимает и гасит локальный стенд (только Linux и WSL). В скилле описано, как исследовать свои репозитории и написать раздел «Project stand map»; факты проекта — в `stand-project.sh` (образец `stand-project.example.sh`). |
 | `agent-cleaner` | `[CLEANER REQUEST]` / Cleaner | Снимает законченные worktree. `/agent-cleaner` без запроса чистит рабочие worktree под `PROJECT_ROOT` без второго подтверждения; грязные деревья, непушенные коммиты и открытые PR остаются. |
-| `agent-docs` | `[DOCS REQUEST]` / Docs | Заметки о предметной области и страница ClickUp. Нужен `{{PROJECT_NAME}}-clickup-docs`. |
-| `{{PROJECT_NAME}}-clickup-docs` | | Стиль страниц ClickUp. Заполните `{{CLICKUP_*}}` или удалите скилл. |
 | `herdr` | | CLI herdr. Когда пользователь называет Herdr. Нужен `HERDR_ENV=1`. |
 | `remote-agents` | | Написать агенту на другой машине. |
-| `retro` | | Разбор транскриптов сессий в предложения для памяти. `scripts/ttl-sim.sh` сравнивает стоимость кэша промпта `5m` и `1h`. |
-| `pr-review-retro` | | Повторяющиеся замечания из GitHub и `[REVIEW RESULT]`. |
+| `retro` | | Разбор транскриптов сессий в предложения для памяти. |
 | `init` | | Написать или ужать `AGENTS.md` репозитория. |
+
+`agent-review`, `agent-qa`, `pr-review-retro` и скилл документации фич в ClickUp продаются отдельно на Agensi как самостоятельные скиллы. Ролевые скиллы выше по-прежнему шлют `[REVIEW REQUEST]` и `[QA REQUEST]`: установите эти скиллы или направьте роли на свой ревью и прогон тестов.
 
 Project recipe skills (test-data how-tos) are yours to add; name them `{{PROJECT_NAME}}-<topic>`.
 

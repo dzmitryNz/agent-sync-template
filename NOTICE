@@ -25,9 +25,3 @@ store/.claude/skills/herdr/SKILL.md is derived from the herdr skill at
 https://github.com/herdrdev/herdr (skills/herdr/SKILL.md), Apache License 2.0.
 The upstream LICENSE does not name a copyright holder beyond the Apache
 boilerplate. The role-space section of this copy is local.
-
-The anti-slop checklist in `store/.claude/skills/{{PROJECT_NAME}}-clickup-docs/SKILL.md`
-is adapted from the antislop-copywriting skill in
-https://github.com/miqdadbadjuber/anti-slop (skills/antislop-copywriting), MIT License.
-
-Copyright (c) 2026 Miqdad Badjuber (antislop)

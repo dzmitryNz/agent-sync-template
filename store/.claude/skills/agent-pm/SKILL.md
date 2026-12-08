@@ -128,6 +128,8 @@ skill (load it, do not improvise), with `From` = your own pane:
 | logs | Logs | agent-logs |
 | PR review | Review | agent-review |
 
+agent-review and agent-qa are not in this repository: they are standalone skills on Agensi. Without them, send review and test runs to your own reviewer and test runner.
+
 - **Existing spaces only** (use a space that already exists; do not create one unless the user asked): do not run `herdr workspace create`
   and `herdr agent start` unless the user said to create a space. All instances of
   the role are `working` — queue the requests and send one at a time as they become `idle`, in the order of
@@ -186,7 +188,7 @@ When all `Scope` items are closed and the last review has no findings within the
    (keep the PR draft until local rounds are finished).
 2. Two short ClickUp comments: PRs and QA steps (two short tracker comments, PR links and QA steps),
    if `Task` is set and they were not posted yet after the PR was opened.
-3. `[DOCS REQUEST]` to space Docs (protocol — the `agent-docs` skill): all PRs with head SHA, the plan,
+3. Only when a Docs role exists: `[DOCS REQUEST]` to space Docs (its own skill; not in this repository): all PRs with head SHA, the plan,
    in `Notes:` — edge cases from the plan journal (DB/Logs answers, review findings, rejected options).
    Docs writes notes locally (`memory/domain/<repo>/`) and a ClickUp page, and does not write into PR branches.
    Send before `[PM RESULT]`; wait for `[DOCS RESULT]` for the `Docs:` line in the report, but PRs can

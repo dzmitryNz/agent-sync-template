@@ -1,93 +1,131 @@
 ---
 name: retro
-description: Analyzes transcripts of past Claude Code sessions in this project and proposes new or refined memory files so the same mistakes are not repeated. Use when the user asks for a retrospective over past sessions, wants to know what mistakes keep repeating, asks to mine session logs/transcripts/history for lessons, or asks to update memory from past work. Triggers: retro, retrospective, session review, recurring mistakes, update notes from session logs.
+description: Mines the transcripts of past Claude Code sessions in the current project for user corrections, repeated tool failures and expensive commands, then proposes memory notes (or skill edits) so the same mistakes stop repeating. Use when the user asks for a retrospective over past sessions, asks what mistakes keep repeating, wants lessons from session logs or history, or wants to update memory or CLAUDE.md from past work. Triggers: retro, retrospective, session review, recurring mistakes, learn from past sessions.
 ---
 
 # /retro — learn from past sessions
 
-Goal: turn recurring mistakes from transcripts into **memory**, not into a report.
-A report is read once, memory mixes itself in at the right moment.
+Goal: turn mistakes that repeat across sessions into **memory**, not into a report.
+A report is read once. Memory is loaded again at the moment it is needed.
+
+**Works with:** Claude Code only. The script reads Claude Code transcripts
+(`~/.claude/projects/<project>/*.jsonl`). Other agents store sessions in other formats.
+
+**Needs:** Python 3.8+, no packages. `git` is optional (used to find the project root).
 
 ## 1. Collect signals
+
+Run the script from this skill's `scripts/` folder (usually `~/.claude/skills/retro/scripts/`
+or `.claude/skills/retro/scripts/` in the project), from inside the project:
 
 ```bash
 python3 ~/.claude/skills/retro/scripts/mine.py --min-repeat 3
 ```
 
-By default the window is all sessions since the last retro: the date lives in `~/.claude/skills/retro/last-run`
-and travels between machines via agent-sync. Do not count the window in sessions (`-n`): herdr standing
-agents spawn dozens of sessions a day, and `-n 40` covers only today. If the file is missing, the script takes
-the last 40 and says so in the header. `--min-repeat` is the threshold for the failures block.
-`--min-sessions` (default 5) is the session threshold for the Bash shapes in the third block.
-The script prints three blocks: user corrections, recurring tool failures
-(normalized to a command "shape" so identical errors across different sessions merge)
-and expensive commands (output volume by tool and Bash shape).
+Options:
 
-Transcripts live in `~/.claude/projects/{{PROJECT_KEY}}/*.jsonl` — that is 100+ MB,
-they cannot be read whole, only through the script. The script itself supplements them with `~/.claude/history.jsonl`
-(the shared history of the user's prompts across all projects, without tool_use/tool_result — cheap to read whole) — from there it takes
-corrections from sessions that fell outside the `-n` window, filtered by the current
-project (`{{PROJECT_ROOT}}`). The `--no-history` flag turns this off if only
-transcripts are needed. **Important:** corrections in history.jsonl are caught by the same `CORRECTION` regex as in
-transcripts. The shipped pattern is English. Phrases for another language belong in a local file
-next to the script (not in this template). One missed spelling hides a recurring pattern.
+- `--project DIR` — the project to analyze. Default: git top level of the current directory.
+- `-n N` — take the last N sessions. Default: all sessions since the previous retro
+  (the date is kept in `state/<project>.last-run` in the skill folder); 40 if there is no date yet.
+  The script says which window it used in the header.
+- `--min-repeat N` — threshold for the repeated failures block (default 2).
+- `--min-sessions N` — a Bash command shape must appear in at least N sessions to be listed
+  in the expensive commands block (default 5).
+- `--no-history` — do not read `~/.claude/history.jsonl`.
+- `--mark` — write "now" as the date of the previous retro (see step 3).
 
-## 2. Filter out noise — this is the main step
+`CLAUDE_CONFIG_DIR` is respected if you moved the Claude Code config folder.
 
-A candidate deserves memory only if it passes all four filters:
+The script prints three blocks:
 
-- **Repeats** — in at least two different sessions. A single mistake is not a pattern.
-- **Not derivable from the environment** — if the prohibition is already written in the tool description,
-  in the schema or in `CLAUDE.md`, memory will not help: everything is already said there, and the mistake was
-  not from ignorance. Discard such ones.
-- **Not outdated** — check that the pitfall is alive *now*: reproduce the command,
-  see whether the file/branch/PR exists. A transcript describes the past.
-- **About a fact or pitfall, not a procedure** — facts go to memory; multi-step
-  procedures (if they are really needed) go to a separate skill.
+1. **User corrections** — user messages that object to what the agent just did
+   ("why did you", "revert", "I did not ask"), with the tool call that came right before.
+2. **Repeated tool failures** — failed tool calls, reduced to a command "shape", so the same
+   error from different sessions is counted together.
+3. **Expensive commands** — output volume per tool and per Bash shape. Big output is context
+   that every next step pays for.
 
-Separately check whether a memory file on this topic already exists: then it is **refined**, not
-duplicated. `grep -l` over the memory directory before creating any file.
+Transcripts can be hundreds of MB. Do not read them directly; read them only through the script.
+The script also reads `~/.claude/history.jsonl` (the user's prompts, no tool output) for
+sessions outside the window, filtered by the project path.
+
+**Other languages.** The built-in correction phrases are English. If the user writes to the
+agent in another language, create `scripts/corrections.local.txt` with one regular expression
+per line (`#` starts a comment), for example:
+
+```text
+# German
+warum hast du
+das habe ich nicht gesagt
+```
+
+One missing phrase can hide a whole pattern, so ask the user how they usually object.
+
+## 2. Filter out noise — the main step
+
+A candidate becomes memory only if it passes all four filters:
+
+- **It repeats** — in at least two different sessions. One mistake is not a pattern.
+- **The environment does not already say it** — if the rule is already in the tool description,
+  in a schema or in `CLAUDE.md`, a memory note will not help: the agent did not fail from
+  lack of knowledge. Drop it.
+- **It is still true** — the transcript describes the past. Check that the problem still exists
+  now: run the command again, check that the file, branch or option still exists.
+- **It is a fact or a pitfall, not a procedure** — facts go to memory. A multi-step procedure,
+  if it is really needed, belongs in a skill.
+
+Before you create a note, search the memory folder (`grep -ril <topic>`). If a note on the topic
+exists, **refine it**, do not create a second one.
 
 ## 3. Propose, do not write silently
 
-Show the user a list of candidates: what the pitfall is, how many times and in which sessions
-it occurred, and what is proposed to be written (a new file or an edit to an existing one). Write
-only what they confirmed — otherwise memory fills with noise and becomes unreadable.
+Show the user a list of candidates. For each: what the pitfall is, how many times and in which
+sessions it happened, and what you want to write (a new note or an edit to an existing one,
+and where). Write only what the user approves. Otherwise memory fills with noise and nobody
+reads it.
 
-The memory file format and the one-line-in-`MEMORY.md` rule are as in the memory directory itself.
-After writing, check that every path you named exists in this checkout.
+Where memory lives depends on the user's setup: `CLAUDE.md` in the project, Claude Code auto
+memory (`~/.claude/projects/<project>/memory/`, index in `MEMORY.md`), or another notes file the
+user names. Follow the format already used there. After writing, check that every path you
+mention in a note exists.
 
-When the user has gone through the candidates (even if nothing was written), mark the review:
-`mine.py --mark`. Do not mark earlier: a repeated run within the same retro will see an empty window.
-
-## 4. What to do with findings that do not fit memory
-
-- Failures due to missing infrastructure (no index, a service not running) — propose
-  fixing the infrastructure, rather than memorizing a workaround.
-- Recurring permission-classifier denials — propose a rule in `settings.local.json`
-  if the action is truly safe, or memorize a workaround tool.
-- Pre-existing build/test errors — not our fault and not memory; mention at most.
-- The same mistake/workaround repeats mechanically across sessions (not a fact but a procedure
-  that is easier to just keep doing right) — propose an edit to an existing skill,
-  not memory: a skill applies itself every time, memory still has to be recalled.
-- The reviewer/user regularly asks for something there is no tool for (an integration with an external
-  service that has to be done by hand) — propose looking for a ready MCP for it
-  or sketching a plan for a new skill/MCP. Do not connect it yourself — only propose
-  with a rationale (the pitfall, how many times it repeated, what would close it) and wait for the user's
-  decision. Specifically for fixes after code review — see the pr-review-retro skill.
-- An expensive Bash/tool shape in ≥5 sessions (the third block of mine.py) — a candidate for a script
-  or for an edit to the skill that prescribes it; measure the gain before planning.
-
-## 5. Prompt cache TTL check
+When the user has gone through all candidates (even if nothing was written), save the date:
 
 ```bash
-bash ~/.claude/skills/retro/scripts/ttl-sim.sh   # window = last-run; pass a date to override
+python3 ~/.claude/skills/retro/scripts/mine.py --mark
 ```
 
-`promptCacheTtl` in `~/.claude/settings.json` is `"1h"`. The API accepts only `5m` and `1h`.
-Report:
+Do not mark earlier: a second run in the same retro would then see an empty window.
 
-- **Actual writes**: `1h=0` while `promptCacheTtl` is `"1h"` means the setting stopped working
-  (renamed key, new client logic) — check the TTL logic in the binary.
-- **Cost ratio 1h/5m**: keep `1h` while the ratio stays near 1 and limits are not tight;
-  propose `5m` if the ratio grows or the user hits limits (1h writes cost 2x on overage).
+## 4. Findings that do not belong in memory
+
+- **Missing infrastructure** (a service is not running, no index) — propose to fix the
+  infrastructure, not to remember a workaround.
+- **Repeated permission denials** — propose an allow rule in `.claude/settings.local.json` if the
+  action is truly safe, or a note about the right tool to use instead.
+- **Errors that were there before the session** (a broken build, failing tests) — not the agent's
+  mistake and not memory. Mention them at most.
+- **The same procedure is redone by hand again and again** — propose an edit to an existing
+  skill: a skill applies itself every time, a memory note still has to be recalled.
+- **The user keeps asking for something no tool can do** (a manual step in an external service) —
+  propose to look for an MCP server for it, or sketch a new skill. Do not install anything
+  yourself: give the reason (the pitfall, how often, what would close it) and wait for the user.
+- **An expensive Bash shape in 5+ sessions** — a candidate for a small script or for an edit to
+  the skill that tells the agent to run it. Estimate the saving before you propose it.
+
+## Output
+
+A list of candidates for the user, then (after approval) new or updated memory notes and the
+`--mark` call. Example of one candidate:
+
+```text
+1. `npm test` run from the repo root fails (4 times, 3 sessions: 8a1c2e0f, 19bd77aa, c0ffee12).
+   Tests only run from packages/api. Proposal: new note "tests-run-from-packages-api" in memory.
+```
+
+## Limits
+
+- Claude Code transcripts only. The transcript format is not a public API; if a Claude Code
+  update changes it, the script may find fewer signals. `scripts/test_mine.py` covers the parser.
+- The script finds signals by text patterns. It does not understand meaning: you do the
+  filtering in step 2.
