@@ -8,7 +8,7 @@
 # shellcheck source=compat.sh
 . "$(dirname "${BASH_SOURCE[0]}")/compat.sh" || return 1
 
-_pe_vars="PROJECT_NAME PROJECT_ROOT PROJECT_GIT_ORG PROJECT_CREDS_DIR PROJECT_BASE_BRANCH SYNC_SERVER HISTORY_REMOTE STAND_DB_HOST"
+_pe_vars="PROJECT_NAME PROJECT_ROOT PROJECT_GIT_ORG PROJECT_CREDS_DIR PROJECT_BASE_BRANCH PROTECTED_BRANCHES SYNC_SERVER HISTORY_REMOTE STAND_DB_HOST"
 _pe_file="${SYNC_HOME:-$HOME/.agent-sync}/agent-sync.env"
 
 if [ -f "$_pe_file" ]; then
@@ -31,6 +31,7 @@ if [ -z "${PROJECT_BASE_BRANCH:-}" ]; then
   _pe_head="${_pe_head#refs/remotes/origin/}"
   PROJECT_BASE_BRANCH="${_pe_head:-main}"
 fi
+PROTECTED_BRANCHES="${PROTECTED_BRANCHES-main master}"
 SYNC_SERVER="${SYNC_SERVER-}"
 STAND_DB_HOST="${STAND_DB_HOST-}"
 HISTORY_REMOTE="${HISTORY_REMOTE-${SYNC_SERVER:+$SYNC_SERVER:agent-history/claude}}"
@@ -40,5 +41,5 @@ _pe_key="${_pe_key//\//-}"
 PROJECT_KEY="${_pe_key//./-}"
 
 export PROJECT_NAME PROJECT_ROOT PROJECT_GIT_ORG PROJECT_CREDS_DIR PROJECT_BASE_BRANCH \
-       SYNC_SERVER HISTORY_REMOTE STAND_DB_HOST PROJECT_KEY
+       PROTECTED_BRANCHES SYNC_SERVER HISTORY_REMOTE STAND_DB_HOST PROJECT_KEY
 unset _pe_vars _pe_file _pe_v _pe_p _pe_key _pe_head
